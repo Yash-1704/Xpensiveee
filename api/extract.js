@@ -41,6 +41,7 @@ Rules:
 - Resolve today, yesterday, first of month, and named weekdays when reliable.
 - Return transactionDate null and dateConfidence none when uncertain.
 - Use one of the listed categories; choose Other if unclear.
+- If a payment method is explicitly spoken, include it in the description because the transaction schema has no separate payment-method field.
 - Do not invent missing amount, type, title, or date.
 - Keep description concise.
 - If category is unclear, use Other.
@@ -57,7 +58,7 @@ async function groq(text) {
     headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
     signal: controller.signal,
     body: JSON.stringify({
-      model: 'llama-3.3-70b-versatile',
+      model: 'openai/gpt-oss-120b',
       temperature: 0,
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: 'You extract structured expense and income transactions.' }, { role: 'user', content: prompt(text) }],
@@ -121,25 +122,29 @@ export default async function handler(req, res) {
   if (!text) return res.status(400).json({ error: 'Text is required' })
   if (text.length > 2000) return res.status(400).json({ error: 'Text is too long' })
   const provider = (process.env.AI_PROVIDER || 'groq').toLowerCase()
-  if (!['groq', 'gemini'].includes(provider)) return res.status(500).json({ error: 'AI provider is not configured' })
+  if (!['groq', 'gemini'].includes(provider)) return res.status(503).json({ error: 'AI extraction is not configured' })
+  const apiKey = provider === 'gemini' ? process.env.GEMINI_API_KEY : process.env.GROQ_API_KEY
+  if (!apiKey) return res.status(503).json({ error: 'AI extraction is not configured. Contact your administrator.' })
+
+  let providerResult
   try {
-    let extracted
-    if (provider === 'gemini') {
-      if (!process.env.GEMINI_API_KEY) throw new Error('Gemini API key is not configured')
-      extracted = validateExtraction(await gemini(text))
-    } else {
-      if (!process.env.GROQ_API_KEY) throw new Error('Groq API key is not configured')
-      extracted = validateExtraction(await groq(text))
-    }
-    if (!extracted.transactionDate || extracted.dateConfidence === 'none') {
-      const resolved = resolveReliableDate(text)
-      extracted.transactionDate = resolved.transactionDate
-      extracted.dateConfidence = resolved.dateConfidence
-    }
-    return res.status(200).json(extracted)
+    providerResult = provider === 'gemini' ? await gemini(text) : await groq(text)
   } catch (error) {
-    console.error(error)
-    if (error.name === 'AbortError') return res.status(504).json({ error: 'AI extraction timed out' })
-    return res.status(502).json({ error: 'AI extraction is unavailable' })
+    if (error.name === 'AbortError') return res.status(504).json({ error: 'AI extraction timed out. Please try again.' })
+    if (error instanceof SyntaxError) return res.status(422).json({ error: 'The AI returned unreadable transaction details. Please try again.' })
+    return res.status(502).json({ error: 'AI extraction is temporarily unavailable. Please try again.' })
   }
+
+  let extracted
+  try {
+    extracted = validateExtraction(providerResult)
+  } catch {
+    return res.status(422).json({ error: 'The transaction details could not be identified. Add a clear amount and description, then try again.' })
+  }
+  if (!extracted.transactionDate || extracted.dateConfidence === 'none') {
+    const resolved = resolveReliableDate(text)
+    extracted.transactionDate = resolved.transactionDate
+    extracted.dateConfidence = resolved.dateConfidence
+  }
+  return res.status(200).json(extracted)
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   BarChart3, Bell, ChevronLeft, ChevronRight, Download, LayoutDashboard,
   Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, WalletCards,
@@ -8,6 +8,7 @@ import {
   BarChart, Bar, CartesianGrid, LineChart, Line, PieChart, Pie, Cell,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
+import { applyExtraction, createExtractionGate, requestExtraction } from './transactionExtraction.js'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
 const colors = ['#8b5cf6', '#22c55e', '#f59e0b', '#38bdf8', '#f472b6', '#ef4444', '#14b8a6', '#a3a3a3']
@@ -273,6 +274,7 @@ function AddModal({ item, onClose, onSaved }) {
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const extractionGate = useMemo(() => createExtractionGate(), [])
   const [preview, setPreview] = useState(item ? {
     amount: (item.amountPaise / 100).toFixed(2),
     type: item.type,
@@ -300,32 +302,50 @@ function AddModal({ item, onClose, onSaved }) {
     recognition.continuous = false
     recognition.onstart = () => setListening(true)
     recognition.onend = () => setListening(false)
-    recognition.onerror = () => { setListening(false); setError('Voice recognition was unavailable. You can type the transaction instead.') }
-    recognition.onresult = (event) => {
-      const spoken = event.results[0][0].transcript
-      setText(spoken)
-      extractText(spoken)
+    recognition.onerror = (event) => {
+      setListening(false)
+      setError(event.error === 'not-allowed' || event.error === 'service-not-allowed'
+        ? 'Microphone access was blocked. Allow microphone access or type the transaction instead.'
+        : 'Voice recognition was unavailable. You can type the transaction instead.')
     }
-    recognition.start()
+    recognition.onresult = (event) => {
+      const spoken = event.results[0][0].transcript.trim()
+      setText(spoken)
+      setError('')
+    }
+    try { recognition.start() } catch {
+      setListening(false)
+      setError('Microphone could not start. Allow microphone access or type the transaction instead.')
+    }
   }
 
   async function extractText(value = text) {
-    if (!value.trim()) { setError('Describe the transaction first'); return }
+    if (!extractionGate.begin()) return
+    const description = String(value || '').trim()
+    if (!description) { extractionGate.finish(); setError('Describe the transaction first'); return }
     setLoading(true); setError('')
     try {
-      const response = await api('/api/extract', { method: 'POST', body: JSON.stringify({ text: value.trim() }) })
-      const extracted = await response.json()
-      setPreview((current) => ({
-        ...current,
-        amount: extracted.amount,
-        type: extracted.type,
-        title: extracted.title,
-        category: extracted.category,
-        description: extracted.description,
-        transactionDate: extracted.transactionDate || current.transactionDate,
+      const extracted = await requestExtraction(description, (path, options) => api(path, {
+        ...options,
+        signal: AbortSignal.timeout(15000),
       }))
-    } catch (err) { setError(err.message === 'AUTH_REQUIRED' ? 'Please sign in again' : err.message || 'AI extraction failed') }
-    finally { setLoading(false) }
+      const result = applyExtraction(preview, extracted)
+      setPreview(result.preview)
+      setMode('manual')
+      if (!result.complete) setError('Some details could not be identified. Review the form before saving.')
+    } catch (err) {
+      const message = err.name === 'TimeoutError' || err.name === 'AbortError'
+        ? 'Extraction took too long. Check your connection and try again.'
+        : err.message === 'AUTH_REQUIRED'
+          ? 'Please sign in again.'
+          : err.message === 'Failed to fetch' || err instanceof TypeError
+            ? 'Could not reach the extraction service. Check your connection and try again.'
+            : err.message || 'Could not extract this transaction. Try again.'
+      setError(message)
+    } finally {
+      extractionGate.finish()
+      setLoading(false)
+    }
   }
 
   async function save(event) {
@@ -354,18 +374,24 @@ function AddModal({ item, onClose, onSaved }) {
           <button className={mode === 'voice' ? 'active' : ''} onClick={() => setMode('voice')}><Mic size={18} /><span>Voice</span></button>
           <button className={mode === 'text' ? 'active' : ''} onClick={() => setMode('text')}><Sparkles size={18} /><span>Text AI</span></button>
         </div>}
+        {error && <div className="error-text" role="alert" aria-live="polite">{error}</div>}
         {mode === 'voice' && (
           <div className="voice-entry">
             <button className={`voice-button ${listening ? 'listening' : ''}`} onClick={startVoice} disabled={!voiceSupported}><Mic size={28} /></button>
             <strong>{listening ? 'Listening...' : voiceSupported ? 'Tap to speak' : 'Voice unavailable'}</strong>
             {!voiceSupported && <span>Use the Text AI option instead.</span>}
-            {text && <p className="transcript">“{text}”</p>}
+            {text && <>
+              <p className="transcript">“{text}”</p>
+              <button className="secondary-button" onClick={() => extractText(text)} disabled={loading} aria-busy={loading}>
+                <Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Extract transaction'}
+              </button>
+            </>}
           </div>
         )}
         {mode === 'text' && (
           <div className="ai-entry">
-            <textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="Paid 500 rupees to Rahul for movie tickets yesterday" />
-            <button className="secondary-button" onClick={() => extractText()} disabled={loading}><Sparkles size={16} />{loading ? 'Extracting...' : 'Extract transaction'}</button>
+            <textarea value={text} onChange={(event) => { setText(event.target.value); setError('') }} placeholder="Paid 500 rupees to Rahul for movie tickets yesterday" />
+            <button className="secondary-button" onClick={() => extractText()} disabled={loading} aria-busy={loading}><Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Extract transaction'}</button>
           </div>
         )}
         {(mode === 'manual' || preview.title || preview.amount) && (
@@ -378,7 +404,6 @@ function AddModal({ item, onClose, onSaved }) {
               <label><span>Date</span><input type="date" value={preview.transactionDate} onChange={(event) => update('transactionDate', event.target.value)} /></label>
               <label><span>Description</span><input value={preview.description} onChange={(event) => update('description', event.target.value)} placeholder="Optional note" /></label>
             </div>
-            {error && <div className="error-text">{error}</div>}
             <button className="primary-button" disabled={loading}>{loading ? 'Saving...' : item ? 'Save changes' : 'Add transaction'}</button>
           </form>
         )}
