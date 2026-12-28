@@ -1,18 +1,30 @@
 import { getDb } from './_lib/mongo.js'
 import { requireAuth, setCors } from './_lib/auth.js'
+import { indiaNowParts, indiaStartUtc, nextMonthUtc, previousMonthParts } from './_lib/date.js'
 
 export default async function handler(req, res) {
   if (setCors(req, res)) return
   if (!requireAuth(req, res)) return
+  const contentLength = Number(req.headers['content-length'] || 0)
+  if (contentLength > 64 * 1024) return res.status(413).json({ error: 'Request is too large' })
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
   try {
     const collection = (await getDb()).collection('transactions')
     const now = new Date()
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-    const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1)
-    const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    const india = indiaNowParts(now)
+    const monthStart = indiaStartUtc(india.year, india.month)
+    const nextMonth = nextMonthUtc(india.year, india.month)
+    const previous = previousMonthParts(india.year, india.month)
+    const previousMonth = indiaStartUtc(previous.year, previous.month)
+    const todayStart = indiaStartUtc(india.year, india.month, india.day)
+    const todayEnd = indiaStartUtc(india.year, india.month, india.day + 1)
+    let monthlyYear = india.year
+    let monthlyMonth = india.month - 5
+    if (monthlyMonth < 1) {
+      monthlyYear -= 1
+      monthlyMonth += 12
+    }
+    const monthlyStart = indiaStartUtc(monthlyYear, monthlyMonth)
 
     const [monthRows, todayRows, previousRows, recent, categoryRows, monthlyRows] = await Promise.all([
       collection.find({ transactionDate: { $gte: monthStart, $lt: nextMonth } }).toArray(),
@@ -25,9 +37,12 @@ export default async function handler(req, res) {
         { $sort: { amountPaise: -1 } },
       ]).toArray(),
       collection.aggregate([
-        { $match: { type: 'expense', transactionDate: { $gte: new Date(now.getFullYear(), now.getMonth() - 5, 1), $lt: nextMonth } } },
+        { $match: { type: 'expense', transactionDate: { $gte: monthlyStart, $lt: nextMonth } } },
         { $group: {
-          _id: { year: { $year: '$transactionDate' }, month: { $month: '$transactionDate' } },
+          _id: {
+            year: { $year: { date: '$transactionDate', timezone: 'Asia/Kolkata' } },
+            month: { $month: { date: '$transactionDate', timezone: 'Asia/Kolkata' } },
+          },
           amountPaise: { $sum: '$amountPaise' },
         } },
         { $sort: { '_id.year': 1, '_id.month': 1 } },

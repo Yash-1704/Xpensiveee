@@ -1,42 +1,44 @@
 import { ObjectId } from 'mongodb'
 import { getDb } from './_lib/mongo.js'
 import { requireAuth, setCors } from './_lib/auth.js'
-
-const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
-
-function parseAmountPaise(value) {
-  const amount = Number(value)
-  return Number.isFinite(amount) ? Math.round(amount * 100) : NaN
-}
-
-function validate(body) {
-  const amountPaise = body.amountPaise != null ? Number(body.amountPaise) : parseAmountPaise(body.amount)
-  if (!Number.isInteger(amountPaise) || amountPaise <= 0) return 'A valid positive amount is required'
-  if (!['expense', 'income'].includes(body.type)) return 'Type must be expense or income'
-  if (!body.title?.trim()) return 'Title is required'
-  if (!categories.includes(body.category)) return 'Category is invalid'
-  if (!body.transactionDate) return 'Transaction date is required'
-  if (Number.isNaN(new Date(body.transactionDate).getTime())) return 'Transaction date is invalid'
-  return null
-}
+import { CATEGORIES, escapeRegex, rupeesToPaise, transactionDateToUtc, validateTransaction } from './_lib/validation.js'
 
 export default async function handler(req, res) {
   if (setCors(req, res)) return
   if (!requireAuth(req, res)) return
+  const contentLength = Number(req.headers['content-length'] || 0)
+  if (contentLength > 64 * 1024) return res.status(413).json({ error: 'Request is too large' })
   try {
     const db = await getDb()
     const collection = db.collection('transactions')
 
     if (req.method === 'GET') {
       const { page = '1', limit = '30', search = '', type = '', category = '', from = '', to = '' } = req.query
+      if (!/^\d+$/.test(String(page)) || !/^\d+$/.test(String(limit))) {
+        return res.status(400).json({ error: 'Invalid pagination parameters' })
+      }
+      if (search && String(search).length > 100) return res.status(400).json({ error: 'Search is too long' })
+      if (type && !['expense', 'income'].includes(type)) return res.status(400).json({ error: 'Invalid transaction type' })
+      if (category && !CATEGORIES.includes(category)) return res.status(400).json({ error: 'Invalid category' })
       const query = {}
-      if (search) query.$or = [{ title: { $regex: search, $options: 'i' } }, { description: { $regex: search, $options: 'i' } }]
+      if (search) {
+        const safeSearch = escapeRegex(search)
+        query.$or = [{ title: { $regex: safeSearch, $options: 'i' } }, { description: { $regex: safeSearch, $options: 'i' } }]
+      }
       if (type) query.type = type
       if (category) query.category = category
       if (from || to) {
+        const datePattern = /^\d{4}-\d{2}-\d{2}$/
+        if ((from && !datePattern.test(from)) || (to && !datePattern.test(to))) {
+          return res.status(400).json({ error: 'Invalid date filter' })
+        }
         query.transactionDate = {}
-        if (from) query.transactionDate.$gte = new Date(from)
-        if (to) query.transactionDate.$lte = new Date(`${to}T23:59:59.999Z`)
+        if (from) query.transactionDate.$gte = transactionDateToUtc(from)
+        if (to) {
+          const end = transactionDateToUtc(to)
+          end.setUTCDate(end.getUTCDate() + 1)
+          query.transactionDate.$lt = end
+        }
       }
       const pageNumber = Math.max(1, Number(page) || 1)
       const pageSize = Math.min(100, Math.max(1, Number(limit) || 30))
@@ -48,16 +50,19 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST' || req.method === 'PUT') {
-      const error = validate(req.body)
+      const error = validateTransaction(req.body)
       if (error) return res.status(400).json({ error })
       const now = new Date()
+      const amountPaise = req.body.amountPaise != null
+        ? Number(req.body.amountPaise)
+        : rupeesToPaise(req.body.amount)
       const update = {
-        amountPaise: Number(req.body.amountPaise != null ? req.body.amountPaise : parseAmountPaise(req.body.amount)),
+        amountPaise,
         type: req.body.type,
         title: req.body.title.trim(),
         category: req.body.category,
         description: String(req.body.description || '').trim(),
-        transactionDate: new Date(req.body.transactionDate),
+        transactionDate: transactionDateToUtc(req.body.transactionDate),
         updatedAt: now,
       }
       if (req.method === 'POST') {
@@ -67,7 +72,10 @@ export default async function handler(req, res) {
       }
       if (!req.query.id) return res.status(400).json({ error: 'Transaction id is required' })
       let id
-      try { id = new ObjectId(req.query.id) } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
+      try {
+        if (!ObjectId.isValid(req.query.id)) return res.status(400).json({ error: 'Invalid transaction id' })
+        id = new ObjectId(req.query.id)
+      } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
       const result = await collection.findOneAndUpdate({ _id: id }, { $set: update }, { returnDocument: 'after' })
       if (!result) return res.status(404).json({ error: 'Transaction not found' })
       return res.status(200).json(result)
@@ -76,7 +84,10 @@ export default async function handler(req, res) {
     if (req.method === 'DELETE') {
       if (!req.query.id) return res.status(400).json({ error: 'Transaction id is required' })
       let id
-      try { id = new ObjectId(req.query.id) } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
+      try {
+        if (!ObjectId.isValid(req.query.id)) return res.status(400).json({ error: 'Invalid transaction id' })
+        id = new ObjectId(req.query.id)
+      } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
       const result = await collection.deleteOne({ _id: id })
       if (!result.deletedCount) return res.status(404).json({ error: 'Transaction not found' })
       return res.status(200).json({ deleted: true })

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   BarChart3, Bell, ChevronLeft, ChevronRight, Download, LayoutDashboard,
   Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, WalletCards,
-  X, Pencil, ArrowUpRight, ArrowDownRight, Sparkles, CalendarDays,
+  X, Pencil, ArrowUpRight, ArrowDownRight, Sparkles, CalendarDays, LogOut,
 } from 'lucide-react'
 import {
   BarChart, Bar, CartesianGrid, LineChart, Line, PieChart, Pie, Cell,
@@ -99,7 +99,7 @@ function Dashboard({ currency, onEdit, onDelete }) {
   return (
     <div className="page-stack">
       <header className="page-header">
-        <div><p>Overview</p><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}</h1></div>
+        <div><p>Overview</p><h1>Good to see you</h1></div>
         <button className="icon-button" aria-label="Notifications"><Bell size={19} /></button>
       </header>
       <div className="stats-grid">
@@ -156,14 +156,13 @@ function Transactions({ currency, onEdit, onDelete, refreshKey }) {
   const [filters, setFilters] = useState({ search: '', type: '', category: '', from: '', to: '' })
   const [loading, setLoading] = useState(true)
   useEffect(() => {
-    setLoading(true)
     const params = new URLSearchParams({ page, limit: '20', ...filters })
     api(`/api/transactions?${params}`).then((response) => response.json()).then((data) => {
       setItems(data.items); setTotal(data.total)
     }).finally(() => setLoading(false))
   }, [page, filters, refreshKey])
   const pages = Math.max(1, Math.ceil(total / 20))
-  function updateFilter(key, value) { setPage(1); setFilters((current) => ({ ...current, [key]: value })) }
+  function updateFilter(key, value) { setLoading(true); setPage(1); setFilters((current) => ({ ...current, [key]: value })) }
   return (
     <div className="page-stack">
       <header className="page-header"><div><p>Money log</p><h1>Transactions</h1></div></header>
@@ -180,8 +179,8 @@ function Transactions({ currency, onEdit, onDelete, refreshKey }) {
         )) : <EmptyState text="No transactions match these filters" />}
         {total > 0 && <div className="pagination">
           <span>{(page - 1) * 20 + 1}-{Math.min(page * 20, total)} of {total}</span>
-          <button className="icon-button" disabled={page === 1} onClick={() => setPage(page - 1)}><ChevronLeft size={18} /></button>
-          <button className="icon-button" disabled={page >= pages} onClick={() => setPage(page + 1)}><ChevronRight size={18} /></button>
+          <button className="icon-button" disabled={page === 1} onClick={() => { setLoading(true); setPage(page - 1) }}><ChevronLeft size={18} /></button>
+          <button className="icon-button" disabled={page >= pages} onClick={() => { setLoading(true); setPage(page + 1) }}><ChevronRight size={18} /></button>
         </div>}
       </section>
     </div>
@@ -237,7 +236,7 @@ function Analytics({ currency }) {
   )
 }
 
-function Settings({ currency, setCurrency, theme, setTheme }) {
+function Settings({ currency, setCurrency, theme, setTheme, onLogout }) {
   async function exportCsv() {
     const response = await api('/api/export')
     const blob = await response.blob()
@@ -260,6 +259,7 @@ function Settings({ currency, setCurrency, theme, setTheme }) {
         </div>
         <div className="settings-row"><div><strong>AI provider</strong><span>Groq or Gemini, configured by server environment</span></div><span className="status-pill">Server configured</span></div>
         <button className="settings-row settings-button" onClick={exportCsv}><div><strong>Export data</strong><span>Download all transactions as CSV</span></div><Download size={20} /></button>
+        <button className="settings-row settings-button" onClick={onLogout}><div><strong>Lock application</strong><span>Clear the current session</span></div><LogOut size={20} /></button>
       </section>
       <section className="app-info"><div className="brand-mark small"><WalletCards size={20} /></div><div><strong>Xpensivee</strong><span>Personal finance tracker · Mobile PWA</span></div></section>
     </div>
@@ -322,6 +322,7 @@ function AddModal({ item, onClose, onSaved }) {
         title: extracted.title,
         category: extracted.category,
         description: extracted.description,
+        transactionDate: extracted.transactionDate || current.transactionDate,
       }))
     } catch (err) { setError(err.message === 'AUTH_REQUIRED' ? 'Please sign in again' : err.message || 'AI extraction failed') }
     finally { setLoading(false) }
@@ -401,17 +402,26 @@ export default function App() {
   }, [theme])
   useEffect(() => { localStorage.setItem('xpensivee-currency', currency) }, [currency])
   useEffect(() => {
-    api('/api/dashboard').then(() => setAuthenticated(true)).catch((error) => setAuthenticated(error.message !== 'AUTH_REQUIRED'))
+    api('/api/auth').then((response) => response.json()).then((data) => setAuthenticated(Boolean(data.authenticated)))
+      .catch((error) => setAuthenticated(error.message === 'developmentMode'))
       .finally(() => setAuthChecked(true))
   }, [])
 
   async function confirmDelete(item) {
     if (!window.confirm(`Delete "${item.title}"?`)) return
-    await api(`/api/transactions?id=${item._id}`, { method: 'DELETE' })
-    setRefreshKey((key) => key + 1)
+    try {
+      await api(`/api/transactions?id=${item._id}`, { method: 'DELETE' })
+      setRefreshKey((key) => key + 1)
+    } catch (error) {
+      window.alert(error.message === 'AUTH_REQUIRED' ? 'Please sign in again' : error.message || 'Could not delete transaction')
+    }
   }
 
   function saved() { setModal(null); setRefreshKey((key) => key + 1) }
+  async function logout() {
+    try { await api('/api/logout', { method: 'POST' }) } catch {}
+    setAuthenticated(false)
+  }
   if (!authChecked) return <main className="login-shell"><div className="loading">Opening Xpensivee...</div></main>
   if (!authenticated) return <Login onLogin={() => setAuthenticated(true)} />
 
@@ -425,12 +435,13 @@ export default function App() {
           <button className={view === 'analytics' ? 'active' : ''} onClick={() => setView('analytics')}><BarChart3 size={19} /><span>Analytics</span></button>
           <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><SettingsIcon size={19} /><span>Settings</span></button>
         </nav>
+        <button className="sidebar-logout" onClick={logout}><LogOut size={18} /><span>Lock app</span></button>
       </aside>
       <main className="main-content">
         {view === 'dashboard' && <Dashboard currency={currency} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
         {view === 'transactions' && <Transactions currency={currency} refreshKey={refreshKey} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
         {view === 'analytics' && <Analytics currency={currency} />}
-        {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} />}
+        {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} onLogout={logout} />}
       </main>
       <button className="fab" onClick={() => setModal({})} aria-label="Add transaction"><Plus size={24} /></button>
       <nav className="mobile-nav">

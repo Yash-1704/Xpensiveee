@@ -1,10 +1,31 @@
 import crypto from 'node:crypto'
 
 export function setCors(req, res) {
+  setSecurityHeaders(res)
+  const origin = req.headers.origin
+  const host = req.headers['x-forwarded-host'] || req.headers.host
+  const allowedOrigin = process.env.APP_ALLOWED_ORIGIN
+  let originAllowed = !origin
+  if (origin) {
+    try {
+      const originUrl = new URL(origin)
+      originAllowed =
+        (allowedOrigin && origin === allowedOrigin.replace(/\/$/, '')) ||
+        (host && originUrl.host === host) ||
+        ['localhost', '127.0.0.1'].includes(originUrl.hostname)
+    } catch {
+      originAllowed = false
+    }
+  }
+  if (!originAllowed) {
+    res.status(403).json({ error: 'Origin not allowed' })
+    return true
+  }
   res.setHeader('Access-Control-Allow-Credentials', 'true')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS')
-  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*')
+  if (origin) res.setHeader('Access-Control-Allow-Origin', origin)
+  res.setHeader('Vary', 'Origin')
   if (req.method === 'OPTIONS') {
     res.status(204).end()
     return true
@@ -12,33 +33,87 @@ export function setCors(req, res) {
   return false
 }
 
-function sign(value) {
-  const secret = process.env.APP_ACCESS_PASSWORD || 'development-only'
-  return crypto.createHmac('sha256', secret).update(value).digest('base64url')
+export function setSecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=()')
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+}
+
+export function productionAuthConfigured() {
+  const production = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
+  return !production || Boolean(process.env.APP_ACCESS_PASSWORD)
+}
+
+function getSessionSecret() {
+  return process.env.APP_SESSION_SECRET || process.env.APP_ACCESS_PASSWORD || 'development-only-session-secret'
+}
+
+function sign(payload) {
+  return crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url')
 }
 
 export function createSessionCookie() {
-  const value = `${Date.now()}:${sign('xpensivee-session')}`
-  return `xpensivee_session=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`
+  const issuedAt = Date.now()
+  const nonce = crypto.randomBytes(24).toString('base64url')
+  const payload = `${issuedAt}.${nonce}`
+  const value = `${payload}.${sign(payload)}`
+  const secure = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
+  return `xpensivee_session=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24}${secure ? '; Secure' : ''}`
+}
+
+export function clearSessionCookie() {
+  const secure = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
+  return `xpensivee_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`
 }
 
 export function requireAuth(req, res) {
-  if (!process.env.APP_ACCESS_PASSWORD) return true
+  setSecurityHeaders(res)
+  if (!process.env.APP_ACCESS_PASSWORD) {
+    if (!productionAuthConfigured()) {
+      res.status(503).json({ error: 'Server authentication is not configured' })
+      return false
+    }
+    return true
+  }
   const match = (req.headers.cookie || '').match(/(?:^|;\s*)xpensivee_session=([^;]+)/)
   if (!match) {
-    res.status(401).json({ error: 'Please sign in' })
+    res.status(401).json({ error: 'Authentication required' })
     return false
   }
-  const value = decodeURIComponent(match[1])
-  const [, signature] = value.split(':')
-  if (signature !== sign('xpensivee-session')) {
-    res.status(401).json({ error: 'Session expired' })
+  let value
+  try { value = decodeURIComponent(match[1]) } catch {
+    res.status(401).json({ error: 'Authentication required' })
+    return false
+  }
+  const parts = value.split('.')
+  if (parts.length !== 3) {
+    res.status(401).json({ error: 'Authentication required' })
+    return false
+  }
+  const [issuedAtText, nonce, signature] = parts
+  const issuedAt = Number(issuedAtText)
+  if (!/^\d+$/.test(issuedAtText) || !nonce || !/^[\w-]+$/.test(nonce) || !Number.isFinite(issuedAt)) {
+    res.status(401).json({ error: 'Authentication required' })
+    return false
+  }
+  const payload = `${issuedAtText}.${nonce}`
+  const expected = sign(payload)
+  const signatureBuffer = Buffer.from(signature)
+  const expectedBuffer = Buffer.from(expected)
+  const validSignature = signatureBuffer.length === expectedBuffer.length &&
+    crypto.timingSafeEqual(signatureBuffer, expectedBuffer)
+  const age = Date.now() - issuedAt
+  if (!validSignature || age < -60_000 || age > 24 * 60 * 60 * 1000) {
+    res.status(401).json({ error: 'Session invalid or expired' })
     return false
   }
   return true
 }
 
 export function checkPassword(password) {
+  if (!productionAuthConfigured()) return false
   const configured = process.env.APP_ACCESS_PASSWORD
   if (!configured) return true
   const submitted = Buffer.from(String(password || ''))

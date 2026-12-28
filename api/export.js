@@ -7,7 +7,11 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
   try {
     const rows = await (await getDb()).collection('transactions').find().sort({ transactionDate: -1 }).toArray()
-    const escape = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`
+    const escape = (value) => {
+      let text = String(value ?? '')
+      if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`
+      return `"${text.replaceAll('"', '""')}"`
+    }
     const lines = [
       'Amount (Paise),Amount (INR),Type,Title,Category,Description,Transaction Date',
       ...rows.map((row) => [
