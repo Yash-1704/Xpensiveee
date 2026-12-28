@@ -1,0 +1,446 @@
+import { useEffect, useState } from 'react'
+import {
+  BarChart3, Bell, ChevronLeft, ChevronRight, Download, LayoutDashboard,
+  Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, WalletCards,
+  X, Pencil, ArrowUpRight, ArrowDownRight, Sparkles, CalendarDays,
+} from 'lucide-react'
+import {
+  BarChart, Bar, CartesianGrid, LineChart, Line, PieChart, Pie, Cell,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts'
+
+const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
+const colors = ['#8b5cf6', '#22c55e', '#f59e0b', '#38bdf8', '#f472b6', '#ef4444', '#14b8a6', '#a3a3a3']
+const formatMoney = (paise, currency = 'INR') =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(paise / 100)
+const todayIso = () => new Date().toISOString().slice(0, 10)
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { credentials: 'include', ...options,
+    headers: { 'Content-Type': 'application/json', ...options.headers } })
+  if (response.status === 401) throw new Error('AUTH_REQUIRED')
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(data.error || 'Request failed')
+  }
+  return response
+}
+
+function Login({ onLogin }) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  async function submit(event) {
+    event.preventDefault()
+    setLoading(true); setError('')
+    try {
+      await api('/api/auth', { method: 'POST', body: JSON.stringify({ password }) })
+      onLogin()
+    } catch (err) { setError(err.message === 'Incorrect password' ? err.message : 'Unable to sign in') }
+    finally { setLoading(false) }
+  }
+  return (
+    <main className="login-shell">
+      <form className="login-card" onSubmit={submit}>
+        <div className="brand-mark"><WalletCards size={26} /></div>
+        <h1>Xpensivee</h1>
+        <p>Private expense tracker</p>
+        <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Application password" autoFocus />
+        {error && <div className="error-text">{error}</div>}
+        <button className="primary-button" disabled={loading}>{loading ? 'Signing in...' : 'Open tracker'}</button>
+      </form>
+    </main>
+  )
+}
+
+function StatCard({ label, value, accent, icon: Icon, trend }) {
+  return (
+    <section className="stat-card">
+      <div className="stat-head"><span>{label}</span><div className={`stat-icon ${accent}`}>{Icon && <Icon size={18} />}</div></div>
+      <strong>{value}</strong>
+      {trend && <small>{trend}</small>}
+    </section>
+  )
+}
+
+function EmptyState({ text = 'No transactions yet' }) {
+  return <div className="empty-state"><ReceiptText size={28} /><span>{text}</span></div>
+}
+
+function TransactionRow({ item, currency, onEdit, onDelete }) {
+  return (
+    <div className="transaction-row">
+      <div className={`category-dot ${item.type === 'income' ? 'income' : ''}`}>{item.category?.charAt(0) || 'O'}</div>
+      <div className="transaction-main">
+        <strong>{item.title}</strong>
+        <span>{item.category} · {new Date(item.transactionDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+      </div>
+      <div className={`transaction-amount ${item.type}`}>
+        {item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}
+      </div>
+      <button className="icon-button row-action" aria-label={`Edit ${item.title}`} onClick={() => onEdit(item)}><Pencil size={15} /></button>
+      <button className="icon-button row-action danger" aria-label={`Delete ${item.title}`} onClick={() => onDelete(item)}><Trash2 size={15} /></button>
+    </div>
+  )
+}
+
+function Dashboard({ currency, onEdit, onDelete }) {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api('/api/dashboard').then((response) => response.json()).then(setData).catch((err) => setError(err.message))
+  }, [])
+  if (error) return <div className="error-banner">{error}</div>
+  if (!data) return <div className="loading">Loading dashboard...</div>
+  const months = data.monthlyRows.map((row) => ({
+    name: new Date(row.year, row.month - 1).toLocaleDateString('en-IN', { month: 'short' }),
+    amount: row.amountPaise / 100,
+  }))
+  return (
+    <div className="page-stack">
+      <header className="page-header">
+        <div><p>Overview</p><h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}</h1></div>
+        <button className="icon-button" aria-label="Notifications"><Bell size={19} /></button>
+      </header>
+      <div className="stats-grid">
+        <StatCard label="This month" value={formatMoney(data.monthExpense, currency)} accent="violet" icon={ArrowUpRight} />
+        <StatCard label="Income" value={formatMoney(data.monthIncome, currency)} accent="green" icon={ArrowDownRight} />
+        <StatCard label="Balance" value={formatMoney(data.balance, currency)} accent="blue" icon={WalletCards} />
+        <StatCard label="Today" value={formatMoney(data.todayExpense, currency)} accent="orange" icon={CalendarDays} />
+      </div>
+      <div className="dashboard-grid">
+        <section className="panel chart-panel">
+          <div className="panel-head"><div><span>Spending trend</span><small>Last 6 months</small></div></div>
+          {months.length ? (
+            <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%">
+              <BarChart data={months} margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
+                <XAxis dataKey="name" tick={{ fill: 'var(--muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <Tooltip cursor={{ fill: 'rgba(139,92,246,.08)' }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12 }} />
+                <Bar dataKey="amount" fill="#8b5cf6" radius={[7, 7, 2, 2]} />
+              </BarChart>
+            </ResponsiveContainer></div>
+          ) : <EmptyState text="Your spending chart will appear here" />}
+        </section>
+        <section className="panel category-panel">
+          <div className="panel-head"><div><span>By category</span><small>This month</small></div></div>
+          {data.categoryRows.length ? (
+            <>
+              <div className="category-chart"><ResponsiveContainer width="100%" height="100%">
+                <PieChart><Pie data={data.categoryRows} dataKey="amountPaise" nameKey="category" innerRadius={48} outerRadius={70} paddingAngle={3}>
+                  {data.categoryRows.map((row, index) => <Cell key={row.category} fill={colors[index % colors.length]} />)}
+                </Pie><Tooltip formatter={(value) => formatMoney(value, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12 }} /></PieChart>
+              </ResponsiveContainer></div>
+              <div className="category-list">{data.categoryRows.slice(0, 5).map((row, index) => (
+                <div key={row.category}><span><i style={{ background: colors[index % colors.length] }} />{row.category}</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>
+              ))}</div>
+            </>
+          ) : <EmptyState text="No expenses this month" />}
+        </section>
+      </div>
+      <section className="panel recent-panel">
+        <div className="panel-head"><div><span>Recent transactions</span><small>Latest activity</small></div></div>
+        {data.recent.length ? data.recent.map((item) => (
+          <TransactionRow key={item._id} item={item} currency={currency} onEdit={onEdit} onDelete={onDelete} />
+        )) : <EmptyState />}
+      </section>
+    </div>
+  )
+}
+
+function Transactions({ currency, onEdit, onDelete, refreshKey }) {
+  const [items, setItems] = useState([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [filters, setFilters] = useState({ search: '', type: '', category: '', from: '', to: '' })
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    setLoading(true)
+    const params = new URLSearchParams({ page, limit: '20', ...filters })
+    api(`/api/transactions?${params}`).then((response) => response.json()).then((data) => {
+      setItems(data.items); setTotal(data.total)
+    }).finally(() => setLoading(false))
+  }, [page, filters, refreshKey])
+  const pages = Math.max(1, Math.ceil(total / 20))
+  function updateFilter(key, value) { setPage(1); setFilters((current) => ({ ...current, [key]: value })) }
+  return (
+    <div className="page-stack">
+      <header className="page-header"><div><p>Money log</p><h1>Transactions</h1></div></header>
+      <section className="filter-bar">
+        <label className="search-box"><Search size={17} /><input value={filters.search} onChange={(event) => updateFilter('search', event.target.value)} placeholder="Search transactions" /></label>
+        <select value={filters.type} onChange={(event) => updateFilter('type', event.target.value)}><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
+        <select value={filters.category} onChange={(event) => updateFilter('category', event.target.value)}><option value="">All categories</option>{categories.map((category) => <option key={category}>{category}</option>)}</select>
+        <input type="date" value={filters.from} onChange={(event) => updateFilter('from', event.target.value)} aria-label="From date" />
+        <input type="date" value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} aria-label="To date" />
+      </section>
+      <section className="panel transaction-list">
+        {loading ? <div className="loading">Loading...</div> : items.length ? items.map((item) => (
+          <TransactionRow key={item._id} item={item} currency={currency} onEdit={onEdit} onDelete={onDelete} />
+        )) : <EmptyState text="No transactions match these filters" />}
+        {total > 0 && <div className="pagination">
+          <span>{(page - 1) * 20 + 1}-{Math.min(page * 20, total)} of {total}</span>
+          <button className="icon-button" disabled={page === 1} onClick={() => setPage(page - 1)}><ChevronLeft size={18} /></button>
+          <button className="icon-button" disabled={page >= pages} onClick={() => setPage(page + 1)}><ChevronRight size={18} /></button>
+        </div>}
+      </section>
+    </div>
+  )
+}
+
+function Analytics({ currency }) {
+  const [data, setData] = useState(null)
+  useEffect(() => { api('/api/analytics').then((response) => response.json()).then(setData) }, [])
+  if (!data) return <div className="loading">Loading analytics...</div>
+  const daily = data.daily.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
+  const monthly = data.monthly.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
+  return (
+    <div className="page-stack">
+      <header className="page-header"><div><p>Insights</p><h1>Analytics</h1></div></header>
+      <div className="analytics-grid">
+        <section className="panel analytics-panel">
+          <div className="panel-head"><div><span>Income vs expense</span><small>Monthly</small></div></div>
+          {monthly.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
+            <BarChart data={monthly} margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
+              <XAxis dataKey="month" tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+              <Tooltip formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12 }} />
+              <Bar dataKey="income" fill="#22c55e" radius={[5, 5, 0, 0]} />
+              <Bar dataKey="expense" fill="#8b5cf6" radius={[5, 5, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer></div> : <EmptyState />}
+        </section>
+        <section className="panel analytics-panel">
+          <div className="panel-head"><div><span>Daily expenditure</span><small>Recent activity</small></div></div>
+          {daily.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
+            <LineChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -25 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
+              <XAxis dataKey="date" hide />
+              <YAxis tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
+              <Tooltip formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12 }} />
+              <Line type="monotone" dataKey="expense" stroke="#8b5cf6" strokeWidth={3} dot={false} />
+            </LineChart>
+          </ResponsiveContainer></div> : <EmptyState />}
+        </section>
+        <section className="panel analytics-category">
+          <div className="panel-head"><div><span>Category breakdown</span><small>All recorded spending</small></div></div>
+          {data.category.length ? data.category.map((row, index) => (
+            <div className="category-progress" key={row.category}>
+              <div><span><i style={{ background: colors[index % colors.length] }} />{row.category}</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>
+              <div className="progress-track"><b style={{ width: `${Math.max(5, row.amountPaise / data.category[0].amountPaise * 100)}%`, background: colors[index % colors.length] }} /></div>
+            </div>
+          )) : <EmptyState />}
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function Settings({ currency, setCurrency, theme, setTheme }) {
+  async function exportCsv() {
+    const response = await api('/api/export')
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'xpensivee-transactions.csv'
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+  return (
+    <div className="page-stack">
+      <header className="page-header"><div><p>Preferences</p><h1>Settings</h1></div></header>
+      <section className="settings-list">
+        <div className="settings-row"><div><strong>Theme</strong><span>Choose your preferred appearance</span></div>
+          <div className="segmented"><button className={theme === 'dark' ? 'active' : ''} onClick={() => setTheme('dark')}><Moon size={16} />Dark</button><button className={theme === 'light' ? 'active' : ''} onClick={() => setTheme('light')}><Sun size={16} />Light</button></div>
+        </div>
+        <div className="settings-row"><div><strong>Currency</strong><span>Used throughout the application</span></div>
+          <select value={currency} onChange={(event) => setCurrency(event.target.value)}><option value="INR">INR · ₹</option><option value="USD">USD · $</option><option value="EUR">EUR · €</option></select>
+        </div>
+        <div className="settings-row"><div><strong>AI provider</strong><span>Groq or Gemini, configured by server environment</span></div><span className="status-pill">Server configured</span></div>
+        <button className="settings-row settings-button" onClick={exportCsv}><div><strong>Export data</strong><span>Download all transactions as CSV</span></div><Download size={20} /></button>
+      </section>
+      <section className="app-info"><div className="brand-mark small"><WalletCards size={20} /></div><div><strong>Xpensivee</strong><span>Personal finance tracker · Mobile PWA</span></div></section>
+    </div>
+  )
+}
+
+function AddModal({ item, onClose, onSaved }) {
+  const [mode, setMode] = useState(item ? 'manual' : 'manual')
+  const [voiceSupported] = useState(Boolean(window.SpeechRecognition || window.webkitSpeechRecognition))
+  const [listening, setListening] = useState(false)
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [preview, setPreview] = useState(item ? {
+    amount: (item.amountPaise / 100).toFixed(2),
+    type: item.type,
+    title: item.title,
+    category: item.category,
+    description: item.description || '',
+    transactionDate: new Date(item.transactionDate).toISOString().slice(0, 10),
+  } : {
+    amount: '',
+    type: 'expense',
+    title: '',
+    category: 'Food & Dining',
+    description: '',
+    transactionDate: todayIso(),
+  })
+
+  function update(key, value) { setPreview((current) => ({ ...current, [key]: value })) }
+
+  function startVoice() {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!Recognition) return
+    const recognition = new Recognition()
+    recognition.lang = 'en-IN'
+    recognition.interimResults = false
+    recognition.continuous = false
+    recognition.onstart = () => setListening(true)
+    recognition.onend = () => setListening(false)
+    recognition.onerror = () => { setListening(false); setError('Voice recognition was unavailable. You can type the transaction instead.') }
+    recognition.onresult = (event) => {
+      const spoken = event.results[0][0].transcript
+      setText(spoken)
+      extractText(spoken)
+    }
+    recognition.start()
+  }
+
+  async function extractText(value = text) {
+    if (!value.trim()) { setError('Describe the transaction first'); return }
+    setLoading(true); setError('')
+    try {
+      const response = await api('/api/extract', { method: 'POST', body: JSON.stringify({ text: value.trim() }) })
+      const extracted = await response.json()
+      setPreview((current) => ({
+        ...current,
+        amount: extracted.amount,
+        type: extracted.type,
+        title: extracted.title,
+        category: extracted.category,
+        description: extracted.description,
+      }))
+    } catch (err) { setError(err.message === 'AUTH_REQUIRED' ? 'Please sign in again' : err.message || 'AI extraction failed') }
+    finally { setLoading(false) }
+  }
+
+  async function save(event) {
+    event?.preventDefault()
+    if (!preview.amount || Number(preview.amount) <= 0) { setError('Enter a valid amount'); return }
+    if (!preview.title.trim()) { setError('Enter a title'); return }
+    setLoading(true); setError('')
+    try {
+      const amountPaise = Math.round(Number(preview.amount) * 100)
+      const response = await api(`/api/transactions${item ? `?id=${item._id}` : ''}`, {
+        method: item ? 'PUT' : 'POST',
+        body: JSON.stringify({ ...preview, amountPaise }),
+      })
+      await response.json()
+      onSaved()
+    } catch (err) { setError(err.message || 'Could not save transaction') }
+    finally { setLoading(false) }
+  }
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="modal-card">
+        <header className="modal-header"><div><p>{item ? 'Edit transaction' : 'New transaction'}</p><h2>{item ? 'Update details' : 'Add an entry'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
+        {!item && <div className="entry-options">
+          <button className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')}><ReceiptText size={18} /><span>Manual</span></button>
+          <button className={mode === 'voice' ? 'active' : ''} onClick={() => setMode('voice')}><Mic size={18} /><span>Voice</span></button>
+          <button className={mode === 'text' ? 'active' : ''} onClick={() => setMode('text')}><Sparkles size={18} /><span>Text AI</span></button>
+        </div>}
+        {mode === 'voice' && (
+          <div className="voice-entry">
+            <button className={`voice-button ${listening ? 'listening' : ''}`} onClick={startVoice} disabled={!voiceSupported}><Mic size={28} /></button>
+            <strong>{listening ? 'Listening...' : voiceSupported ? 'Tap to speak' : 'Voice unavailable'}</strong>
+            {!voiceSupported && <span>Use the Text AI option instead.</span>}
+            {text && <p className="transcript">“{text}”</p>}
+          </div>
+        )}
+        {mode === 'text' && (
+          <div className="ai-entry">
+            <textarea value={text} onChange={(event) => setText(event.target.value)} placeholder="Paid 500 rupees to Rahul for movie tickets yesterday" />
+            <button className="secondary-button" onClick={() => extractText()} disabled={loading}><Sparkles size={16} />{loading ? 'Extracting...' : 'Extract transaction'}</button>
+          </div>
+        )}
+        {(mode === 'manual' || preview.title || preview.amount) && (
+          <form className="transaction-form" onSubmit={save}>
+            <div className="type-toggle"><button type="button" className={preview.type === 'expense' ? 'active expense' : ''} onClick={() => update('type', 'expense')}>Expense</button><button type="button" className={preview.type === 'income' ? 'active income' : ''} onClick={() => update('type', 'income')}>Income</button></div>
+            <label className="amount-field"><span>Amount</span><div><b>₹</b><input inputMode="decimal" value={preview.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" /></div></label>
+            <div className="form-grid">
+              <label><span>Title</span><input value={preview.title} onChange={(event) => update('title', event.target.value)} placeholder="Lunch, salary..." /></label>
+              <label><span>Category</span><select value={preview.category} onChange={(event) => update('category', event.target.value)}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+              <label><span>Date</span><input type="date" value={preview.transactionDate} onChange={(event) => update('transactionDate', event.target.value)} /></label>
+              <label><span>Description</span><input value={preview.description} onChange={(event) => update('description', event.target.value)} placeholder="Optional note" /></label>
+            </div>
+            {error && <div className="error-text">{error}</div>}
+            <button className="primary-button" disabled={loading}>{loading ? 'Saving...' : item ? 'Save changes' : 'Add transaction'}</button>
+          </form>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export default function App() {
+  const [authenticated, setAuthenticated] = useState(false)
+  const [authChecked, setAuthChecked] = useState(false)
+  const [view, setView] = useState('dashboard')
+  const [modal, setModal] = useState(null)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [currency, setCurrency] = useState(() => localStorage.getItem('xpensivee-currency') || 'INR')
+  const [theme, setTheme] = useState(() => localStorage.getItem('xpensivee-theme') || 'dark')
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('xpensivee-theme', theme)
+  }, [theme])
+  useEffect(() => { localStorage.setItem('xpensivee-currency', currency) }, [currency])
+  useEffect(() => {
+    api('/api/dashboard').then(() => setAuthenticated(true)).catch((error) => setAuthenticated(error.message !== 'AUTH_REQUIRED'))
+      .finally(() => setAuthChecked(true))
+  }, [])
+
+  async function confirmDelete(item) {
+    if (!window.confirm(`Delete "${item.title}"?`)) return
+    await api(`/api/transactions?id=${item._id}`, { method: 'DELETE' })
+    setRefreshKey((key) => key + 1)
+  }
+
+  function saved() { setModal(null); setRefreshKey((key) => key + 1) }
+  if (!authChecked) return <main className="login-shell"><div className="loading">Opening Xpensivee...</div></main>
+  if (!authenticated) return <Login onLogin={() => setAuthenticated(true)} />
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand"><div className="brand-mark"><WalletCards size={21} /></div><strong>Xpensivee</strong></div>
+        <nav>
+          <button className={view === 'dashboard' ? 'active' : ''} onClick={() => setView('dashboard')}><LayoutDashboard size={19} /><span>Dashboard</span></button>
+          <button className={view === 'transactions' ? 'active' : ''} onClick={() => setView('transactions')}><ReceiptText size={19} /><span>Transactions</span></button>
+          <button className={view === 'analytics' ? 'active' : ''} onClick={() => setView('analytics')}><BarChart3 size={19} /><span>Analytics</span></button>
+          <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><SettingsIcon size={19} /><span>Settings</span></button>
+        </nav>
+      </aside>
+      <main className="main-content">
+        {view === 'dashboard' && <Dashboard currency={currency} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+        {view === 'transactions' && <Transactions currency={currency} refreshKey={refreshKey} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+        {view === 'analytics' && <Analytics currency={currency} />}
+        {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} />}
+      </main>
+      <button className="fab" onClick={() => setModal({})} aria-label="Add transaction"><Plus size={24} /></button>
+      <nav className="mobile-nav">
+        <button className={view === 'dashboard' ? 'active' : ''} onClick={() => setView('dashboard')}><LayoutDashboard size={20} /><span>Home</span></button>
+        <button className={view === 'transactions' ? 'active' : ''} onClick={() => setView('transactions')}><ReceiptText size={20} /><span>Entries</span></button>
+        <div />
+        <button className={view === 'analytics' ? 'active' : ''} onClick={() => setView('analytics')}><BarChart3 size={20} /><span>Insights</span></button>
+        <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><SettingsIcon size={20} /><span>Settings</span></button>
+      </nav>
+      {modal && <AddModal item={modal._id ? modal : null} onClose={() => setModal(null)} onSaved={saved} />}
+    </div>
+  )
+}
