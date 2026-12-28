@@ -30,19 +30,78 @@ export function validateExtraction(value) {
   }
 }
 
+function normalizeExtractedTransaction(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid extraction response')
+  const amountValue = Number(value.amount)
+  const amount = Number.isFinite(amountValue) && amountValue > 0 && amountValue <= 1_000_000_000
+    ? amountValue
+    : null
+  const type = ['expense', 'income'].includes(value.type) ? value.type : null
+  const title = typeof value.title === 'string' && value.title.trim().length <= 120 ? value.title.trim() : ''
+  const category = categories.includes(value.category) ? value.category : 'Other'
+  const candidateDate = typeof value.transactionDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.transactionDate)
+    ? new Date(`${value.transactionDate}T00:00:00.000Z`)
+    : null
+  const transactionDate = candidateDate && !Number.isNaN(candidateDate.getTime())
+    && candidateDate.toISOString().slice(0, 10) === value.transactionDate ? value.transactionDate : null
+  const description = typeof value.description === 'string' && value.description.length <= 500 ? value.description.trim() : ''
+  const reviewReasons = []
+  if (amount == null) reviewReasons.push('amount')
+  if (!type) reviewReasons.push('type')
+  if (!title) reviewReasons.push('title')
+  if (!transactionDate) reviewReasons.push('date')
+  if (typeof value.description === 'string' && value.description.length > 500) reviewReasons.push('description')
+  if (value.needsReview && !reviewReasons.length) reviewReasons.push('review')
+  return {
+    amount,
+    type,
+    title,
+    category,
+    description,
+    transactionDate,
+    needsReview: reviewReasons.length > 0,
+    reviewReasons,
+  }
+}
+
+export function validateExtractionResult(value) {
+  const transactions = Array.isArray(value?.transactions)
+    ? value.transactions
+    : Array.isArray(value) ? value : [value]
+  if (!transactions.length || transactions.length > 20) throw new Error('Extraction must contain between one and twenty transactions')
+  const normalized = transactions.map(normalizeExtractedTransaction)
+  const seen = new Set()
+  return normalized.filter((transaction) => {
+    const fingerprint = JSON.stringify([
+      transaction.amount, transaction.type, transaction.title.toLocaleLowerCase(),
+      transaction.category, transaction.description.toLocaleLowerCase(), transaction.transactionDate,
+    ])
+    if (seen.has(fingerprint)) return false
+    seen.add(fingerprint)
+    return true
+  })
+}
+
 function prompt(text) {
-  return `Extract one personal finance transaction from this text: "${text}"
+  const currentDate = formatIndiaDate(indiaNowParts(new Date()))
+  return `Extract every distinct personal finance transaction in this complete speech transcript: "${text}"
+Current date: ${currentDate} (Asia/Kolkata).
 Return only valid JSON with this exact shape:
-{"amount":number,"type":"expense|income","title":string,"category":"${categories.join('|')}","description":string,"transactionDate":"YYYY-MM-DD or null","dateConfidence":"high|medium|none"}
+{"transactions":[{"amount":number|null,"type":"expense|income|null","title":string,"category":"${categories.join('|')}","description":string,"transactionDate":"YYYY-MM-DD or null","needsReview":boolean}]}
 Rules:
 - Amount is in INR rupees, not paise.
+- Return one transaction object for each distinct purchase, expense, or income. Never combine separate items into one total.
+- Associate amounts and dates with the descriptions they refer to, even when the transcript mentions descriptions first and amounts later. Use names and explicit references in the full transcript to make those associations.
+- For phrases like "another 300", make a separate transaction and associate the amount with the immediately described item.
+- Include multiple items on the same date separately.
+- Return at most 20 transactions.
 - Infer expense or income from wording.
 - Reference timezone is Asia/Kolkata.
-- Resolve today, yesterday, first of month, and named weekdays when reliable.
-- Return transactionDate null and dateConfidence none when uncertain.
+- Resolve relative dates and named dates using the current date above. If a month and day are spoken without a year, use the most contextually likely year and set needsReview true if uncertain.
+- Return transactionDate null and set needsReview true when the date is uncertain or missing.
 - Use one of the listed categories; choose Other if unclear.
 - If a payment method is explicitly spoken, include it in the description because the transaction schema has no separate payment-method field.
-- Do not invent missing amount, type, title, or date.
+- Do not invent a missing amount, type, title, or date. Return null for a missing amount or type, an empty title if missing, and set needsReview true.
 - Keep description concise.
 - If category is unclear, use Other.
 - Output no markdown or explanation.`
@@ -137,14 +196,17 @@ export default async function handler(req, res) {
 
   let extracted
   try {
-    extracted = validateExtraction(providerResult)
+    extracted = validateExtractionResult(providerResult)
   } catch {
-    return res.status(422).json({ error: 'The transaction details could not be identified. Add a clear amount and description, then try again.' })
+    return res.status(422).json({ error: 'The transaction details could not be identified. Try a clearer description.' })
   }
-  if (!extracted.transactionDate || extracted.dateConfidence === 'none') {
+  if (extracted.length === 1 && !extracted[0].transactionDate) {
     const resolved = resolveReliableDate(text)
-    extracted.transactionDate = resolved.transactionDate
-    extracted.dateConfidence = resolved.dateConfidence
+    if (resolved.transactionDate) {
+      extracted[0].transactionDate = resolved.transactionDate
+      extracted[0].reviewReasons = extracted[0].reviewReasons.filter((reason) => reason !== 'date')
+      extracted[0].needsReview = extracted[0].reviewReasons.length > 0
+    }
   }
-  return res.status(200).json(extracted)
+  return res.status(200).json({ transactions: extracted })
 }

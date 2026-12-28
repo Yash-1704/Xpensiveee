@@ -1,4 +1,5 @@
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
+let draftSequence = 0
 
 function isDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
@@ -25,7 +26,11 @@ export async function requestExtraction(text, request) {
   if (!extracted || typeof extracted !== 'object' || Array.isArray(extracted)) {
     throw new Error('The extraction service returned an invalid response. Try again.')
   }
-  return extracted
+  const transactions = Array.isArray(extracted.transactions) ? extracted.transactions : [extracted]
+  if (!transactions.length || transactions.length > 20 || transactions.some((item) => !item || typeof item !== 'object' || Array.isArray(item))) {
+    throw new Error('The extraction service returned an invalid transaction list. Try again.')
+  }
+  return transactions
 }
 
 export function createExtractionGate() {
@@ -55,4 +60,67 @@ export function applyExtraction(current, extracted) {
     transactionDate: isDate(extracted.transactionDate) ? extracted.transactionDate : current.transactionDate,
   }
   return { preview, complete: hasAmount && hasType && hasTitle }
+}
+
+export function createReviewDraft(extracted = {}) {
+  return {
+    id: `extracted-${Date.now()}-${draftSequence++}`,
+    amount: extracted.amount == null ? '' : String(extracted.amount),
+    type: ['expense', 'income'].includes(extracted.type) ? extracted.type : '',
+    title: typeof extracted.title === 'string' ? extracted.title : '',
+    category: categories.includes(extracted.category) ? extracted.category : 'Other',
+    description: typeof extracted.description === 'string' ? extracted.description : '',
+    transactionDate: isDate(extracted.transactionDate) ? extracted.transactionDate : '',
+    needsReview: Boolean(extracted.needsReview),
+    reviewReasons: Array.isArray(extracted.reviewReasons) ? extracted.reviewReasons : [],
+    saved: false,
+    saveError: '',
+  }
+}
+
+export function validateReviewDraft(draft) {
+  const amount = Number(draft.amount)
+  if (!draft.amount || !Number.isFinite(amount) || amount <= 0) return 'Enter a valid positive amount.'
+  if (!['expense', 'income'].includes(draft.type)) return 'Choose income or expense.'
+  if (!draft.title.trim() || draft.title.trim().length > 120) return 'Enter a title of 120 characters or fewer.'
+  if (!categories.includes(draft.category)) return 'Choose a valid category.'
+  if (!isDate(draft.transactionDate)) return 'Choose a valid transaction date.'
+  if (draft.description.length > 500) return 'Keep the description under 500 characters.'
+  return ''
+}
+
+export async function saveReviewBatch(drafts, saveOne, onProgress = () => {}) {
+  const next = [...drafts]
+  let savedThisAttempt = 0
+  for (let index = 0; index < next.length; index += 1) {
+    const draft = next[index]
+    if (draft.saved) continue
+    const validationError = validateReviewDraft(draft)
+    if (validationError) {
+      next[index] = { ...draft, saveError: validationError }
+      onProgress([...next])
+      continue
+    }
+    try {
+      await saveOne({
+        amountPaise: Math.round(Number(draft.amount) * 100),
+        type: draft.type,
+        title: draft.title.trim(),
+        category: draft.category,
+        description: draft.description.trim(),
+        transactionDate: draft.transactionDate,
+      })
+      next[index] = { ...draft, saved: true, saveError: '' }
+      savedThisAttempt += 1
+    } catch (error) {
+      const message = error.message === 'AUTH_REQUIRED' ? 'Please sign in again.' : error.message
+      next[index] = { ...draft, saveError: message || 'Could not save this transaction.' }
+    }
+    onProgress([...next])
+  }
+  return {
+    drafts: next,
+    savedThisAttempt,
+    remaining: next.filter((draft) => !draft.saved).length,
+  }
 }

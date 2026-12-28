@@ -152,15 +152,38 @@ button { cursor: pointer; }
 .primary-button, .secondary-button { height: 46px; border: 0; border-radius: 11px; display: flex; align-items: center; justify-content: center; gap: 8px; color: white; background: linear-gradient(135deg, #9f7aea, #6d28d9); font-weight: 800; }
 .primary-button:disabled, .secondary-button:disabled { opacity: .6; }
 .secondary-button { background: var(--panel-2); border: 1px solid var(--border); }
-.voice-entry { min-height: 190px; display: grid; place-content: center; justify-items: center; gap: 8px; padding: 20px; }
+.voice-entry { min-height: 190px; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 20px; }
 .voice-entry span { color: var(--muted); font-size: 12px; }
-.voice-button { width: 82px; height: 82px; border: 0; border-radius: 50%; display: grid; place-items: center; color: white; background: var(--violet); box-shadow: 0 12px 32px rgba(139,92,246,.28); }
-.voice-button.listening { animation: pulse 1.2s infinite; }
+.voice-button { width: 82px; height: 82px; border: 0; border-radius: 50%; display: grid; place-items: center; color: var(--bg); background: var(--violet); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.voice-button.listening { color: white; background: #b94f42; animation: pulse 1.2s infinite; }
 .voice-button:disabled { opacity: .5; }
 .transcript { max-width: 420px; margin: 6px 0 0; color: var(--muted); text-align: center; }
 .ai-entry { display: grid; gap: 8px; padding: 14px 18px 0; }
 .ai-entry textarea { min-height: 100px; resize: vertical; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); padding: 12px; outline: 0; }
-@keyframes pulse { 50% { box-shadow: 0 0 0 14px rgba(139,92,246,.12), 0 12px 32px rgba(139,92,246,.28); } }
+.voice-review { display: grid; gap: 12px; padding: 15px 18px 18px; }
+.voice-review-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.voice-review-head h3 { margin: 0; font-size: 16px; }
+.voice-review-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.voice-review-head > strong { display: grid; gap: 3px; color: var(--muted); font-size: 11px; text-align: right; }
+.voice-review-head > strong span { color: var(--text); font-size: 15px; font-variant-numeric: tabular-nums; }
+.voice-review-list { max-height: 48vh; display: grid; gap: 9px; overflow-y: auto; overscroll-behavior: contain; }
+.source-transcript { border-bottom: 1px solid var(--border); }
+.source-transcript summary { min-height: 36px; color: var(--muted); font-size: 12px; cursor: pointer; }
+.source-transcript p { max-height: 90px; overflow: auto; margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.voice-review-item { min-width: 0; padding: 11px; border: 1px solid var(--border); border-radius: 9px; }
+.voice-review-item.saved { border-color: rgba(34,197,94,.5); }
+.voice-review-item-head { min-height: 35px; display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.voice-review-item-head > strong { margin-right: auto; font-size: 13px; }
+.review-saved { color: #86efac; font-size: 12px; }
+.review-needed { color: var(--violet); font-size: 11px; }
+.voice-review-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.voice-review-grid label { min-width: 0; display: grid; gap: 5px; }
+.voice-review-grid label > span { color: var(--muted); font-size: 11px; }
+.voice-review-grid input, .voice-review-grid select { width: 100%; min-width: 0; height: 40px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); background: var(--bg); font-size: 13px; }
+.review-description { grid-column: 1 / -1; }
+.review-row-error { margin: 8px 0 0; color: #fca5a5; font-size: 12px; }
+.review-add { width: 100%; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 12px rgba(185,79,66,.18); } }
 
 .login-shell { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
 .login-card { width: min(360px, 100%); display: grid; justify-items: center; gap: 12px; padding: 28px; border: 1px solid var(--border); border-radius: 20px; background: var(--panel); }
@@ -204,6 +227,7 @@ button { cursor: pointer; }
   .form-grid { grid-template-columns: 1fr; }
   .modal-backdrop { align-items: end; padding: 0; }
   .modal-card { width: 100%; max-height: 92vh; border-radius: 20px 20px 0 0; }
+  .voice-review { padding: 14px 12px 16px; }
   .settings-row { align-items: flex-start; }
   .settings-row select { max-width: 140px; }
   .segmented button { padding: 0 7px; }

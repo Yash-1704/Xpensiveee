@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart3, Bell, ChevronLeft, ChevronRight, Download, LayoutDashboard,
   Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, WalletCards,
@@ -8,7 +8,11 @@ import {
   BarChart, Bar, CartesianGrid, LineChart, Line, PieChart, Pie, Cell,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
-import { applyExtraction, createExtractionGate, requestExtraction } from './transactionExtraction.js'
+import {
+  applyExtraction, createExtractionGate, createReviewDraft, requestExtraction,
+  saveReviewBatch, validateReviewDraft,
+} from './transactionExtraction.js'
+import { createHoldToTalkController } from './holdToTalk.js'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
 const colors = ['#8b5cf6', '#22c55e', '#f59e0b', '#38bdf8', '#f472b6', '#ef4444', '#14b8a6', '#a3a3a3']
@@ -85,12 +89,12 @@ function TransactionRow({ item, currency, onEdit, onDelete }) {
   )
 }
 
-function Dashboard({ currency, onEdit, onDelete }) {
+function Dashboard({ currency, onEdit, onDelete, refreshKey }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   useEffect(() => {
     api('/api/dashboard').then((response) => response.json()).then(setData).catch((err) => setError(err.message))
-  }, [])
+  }, [refreshKey])
   if (error) return <div className="error-banner">{error}</div>
   if (!data) return <div className="loading">Loading dashboard...</div>
   const months = data.monthlyRows.map((row) => ({
@@ -269,12 +273,29 @@ function Settings({ currency, setCurrency, theme, setTheme, onLogout }) {
 
 function AddModal({ item, onClose, onSaved }) {
   const [mode, setMode] = useState(item ? 'manual' : 'manual')
-  const [voiceSupported] = useState(Boolean(window.SpeechRecognition || window.webkitSpeechRecognition))
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+  const voiceSupported = Boolean(Recognition)
   const [listening, setListening] = useState(false)
   const [text, setText] = useState('')
+  const [sourceTranscript, setSourceTranscript] = useState('')
+  const [pendingTranscript, setPendingTranscript] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const extractionGate = useMemo(() => createExtractionGate(), [])
+  const saveGate = useMemo(() => createExtractionGate(), [])
+  const [drafts, setDrafts] = useState([])
+  const [batchSaving, setBatchSaving] = useState(false)
+  const activePointer = useRef(null)
+  const [voiceController] = useState(() => createHoldToTalkController({
+    Recognition,
+    onTranscript: setText,
+    onRecording: (active) => {
+      setListening(active)
+      if (active) setPendingTranscript('')
+    },
+    onError: setError,
+    onComplete: setPendingTranscript,
+  }))
   const [preview, setPreview] = useState(item ? {
     amount: (item.amountPaise / 100).toFixed(2),
     type: item.type,
@@ -293,33 +314,49 @@ function AddModal({ item, onClose, onSaved }) {
 
   function update(key, value) { setPreview((current) => ({ ...current, [key]: value })) }
 
-  function startVoice() {
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!Recognition) return
-    const recognition = new Recognition()
-    recognition.lang = 'en-IN'
-    recognition.interimResults = false
-    recognition.continuous = false
-    recognition.onstart = () => setListening(true)
-    recognition.onend = () => setListening(false)
-    recognition.onerror = (event) => {
-      setListening(false)
-      setError(event.error === 'not-allowed' || event.error === 'service-not-allowed'
-        ? 'Microphone access was blocked. Allow microphone access or type the transaction instead.'
-        : 'Voice recognition was unavailable. You can type the transaction instead.')
+  useEffect(() => {
+    voiceController.activate()
+    return () => voiceController.cancel()
+  }, [voiceController])
+
+  function pressMicrophone(event) {
+    if (!voiceSupported) return
+    if (event.isPrimary === false || activePointer.current !== null) return
+    if (event.button !== undefined && event.button !== 0) return
+    event.preventDefault()
+    event.currentTarget.focus({ preventScroll: true })
+    if (event.pointerId !== undefined) {
+      activePointer.current = event.pointerId
+      try { event.currentTarget.setPointerCapture(event.pointerId) } catch {}
     }
-    recognition.onresult = (event) => {
-      const spoken = event.results[0][0].transcript.trim()
-      setText(spoken)
-      setError('')
-    }
-    try { recognition.start() } catch {
-      setListening(false)
-      setError('Microphone could not start. Allow microphone access or type the transaction instead.')
-    }
+    voiceController.press()
   }
 
-  async function extractText(value = text) {
+  function releaseMicrophone(event) {
+    if (event?.pointerId !== undefined && activePointer.current !== event.pointerId) return
+    activePointer.current = null
+    voiceController.release()
+  }
+
+  function cancelMicrophone(event) {
+    if (event?.pointerId !== undefined && activePointer.current !== event.pointerId) return
+    activePointer.current = null
+    voiceController.cancelRecording()
+  }
+
+  function handleMicrophoneKeyDown(event) {
+    if (event.key !== ' ' && event.key !== 'Enter') return
+    event.preventDefault()
+    if (!event.repeat) voiceController.press()
+  }
+
+  function handleMicrophoneKeyUp(event) {
+    if (event.key !== ' ' && event.key !== 'Enter') return
+    event.preventDefault()
+    voiceController.release()
+  }
+
+  const extractText = useCallback(async (value) => {
     if (!extractionGate.begin()) return
     const description = String(value || '').trim()
     if (!description) { extractionGate.finish(); setError('Describe the transaction first'); return }
@@ -329,10 +366,24 @@ function AddModal({ item, onClose, onSaved }) {
         ...options,
         signal: AbortSignal.timeout(15000),
       }))
-      const result = applyExtraction(preview, extracted)
-      setPreview(result.preview)
-      setMode('manual')
-      if (!result.complete) setError('Some details could not be identified. Review the form before saving.')
+      setSourceTranscript(description)
+      if (extracted.length > 1) {
+        setDrafts(extracted.map(createReviewDraft))
+        setMode('review')
+      } else {
+        const transaction = extracted[0]
+        const result = applyExtraction({}, transaction)
+        setPreview((current) => {
+          const applied = applyExtraction(current, transaction).preview
+          return {
+            ...applied,
+            type: transaction.type || '',
+            transactionDate: transaction.transactionDate || '',
+          }
+        })
+        setMode('manual')
+        if (!result.complete || transaction.needsReview) setError('Some details could not be identified. Review the form before saving.')
+      }
     } catch (err) {
       const message = err.name === 'TimeoutError' || err.name === 'AbortError'
         ? 'Extraction took too long. Check your connection and try again.'
@@ -346,6 +397,47 @@ function AddModal({ item, onClose, onSaved }) {
       extractionGate.finish()
       setLoading(false)
     }
+  }, [extractionGate])
+
+  useEffect(() => {
+    if (!pendingTranscript) return
+    const timer = window.setTimeout(() => { void extractText(pendingTranscript) }, 0)
+    return () => window.clearTimeout(timer)
+  }, [pendingTranscript, extractText])
+
+  function updateDraft(id, key, value) {
+    setDrafts((current) => current.map((draft) => {
+      if (draft.id !== id) return draft
+      const updated = { ...draft, [key]: value, saveError: '' }
+      return { ...updated, needsReview: Boolean(validateReviewDraft(updated)) }
+    }))
+  }
+
+  async function saveBatch() {
+    if (!saveGate.begin()) return
+    setBatchSaving(true)
+    setError('')
+    try {
+      const result = await saveReviewBatch(drafts, async (transaction) => {
+        const response = await api('/api/transactions', {
+          method: 'POST',
+          body: JSON.stringify(transaction),
+        })
+        await response.json()
+      }, setDrafts)
+      if (result.drafts.length && result.remaining === 0) {
+        onSaved()
+      } else {
+        setError(`${result.savedThisAttempt ? `${result.savedThisAttempt} saved. ` : ''}${result.remaining} still need review or could not be saved. You can retry without resending saved transactions.`)
+      }
+    } finally {
+      saveGate.finish()
+      setBatchSaving(false)
+    }
+  }
+
+  function addReviewDraft() {
+    setDrafts((current) => [...current, createReviewDraft({ category: 'Food & Dining', type: 'expense', transactionDate: todayIso() })])
   }
 
   async function save(event) {
@@ -366,9 +458,9 @@ function AddModal({ item, onClose, onSaved }) {
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-backdrop" role="dialog" aria-modal="true" onMouseDown={(event) => event.target === event.currentTarget && !batchSaving && onClose()}>
       <div className="modal-card">
-        <header className="modal-header"><div><p>{item ? 'Edit transaction' : 'New transaction'}</p><h2>{item ? 'Update details' : 'Add an entry'}</h2></div><button className="icon-button" onClick={onClose}><X size={19} /></button></header>
+        <header className="modal-header"><div><p>{item ? 'Edit transaction' : 'New transaction'}</p><h2>{item ? 'Update details' : 'Add an entry'}</h2></div><button className="icon-button" onClick={onClose} disabled={batchSaving}><X size={19} /></button></header>
         {!item && <div className="entry-options">
           <button className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')}><ReceiptText size={18} /><span>Manual</span></button>
           <button className={mode === 'voice' ? 'active' : ''} onClick={() => setMode('voice')}><Mic size={18} /><span>Voice</span></button>
@@ -377,8 +469,21 @@ function AddModal({ item, onClose, onSaved }) {
         {error && <div className="error-text" role="alert" aria-live="polite">{error}</div>}
         {mode === 'voice' && (
           <div className="voice-entry">
-            <button className={`voice-button ${listening ? 'listening' : ''}`} onClick={startVoice} disabled={!voiceSupported}><Mic size={28} /></button>
-            <strong>{listening ? 'Listening...' : voiceSupported ? 'Tap to speak' : 'Voice unavailable'}</strong>
+            <button
+              className={`voice-button ${listening ? 'listening' : ''}`}
+              onPointerDown={pressMicrophone}
+              onPointerUp={releaseMicrophone}
+              onPointerCancel={cancelMicrophone}
+              onLostPointerCapture={cancelMicrophone}
+              onKeyDown={handleMicrophoneKeyDown}
+              onKeyUp={handleMicrophoneKeyUp}
+              onBlur={() => releaseMicrophone()}
+              onContextMenu={(event) => event.preventDefault()}
+              aria-label={listening ? 'Recording. Release to process transaction' : 'Hold to speak a transaction'}
+              aria-pressed={listening}
+              disabled={!voiceSupported}
+            ><Mic size={28} /></button>
+            <strong>{loading ? 'Processing transaction…' : listening ? 'Listening — release to process' : voiceSupported ? 'Hold to speak' : 'Voice unavailable'}</strong>
             {!voiceSupported && <span>Use the Text AI option instead.</span>}
             {text && <>
               <p className="transcript">“{text}”</p>
@@ -391,11 +496,47 @@ function AddModal({ item, onClose, onSaved }) {
         {mode === 'text' && (
           <div className="ai-entry">
             <textarea value={text} onChange={(event) => { setText(event.target.value); setError('') }} placeholder="Paid 500 rupees to Rahul for movie tickets yesterday" />
-            <button className="secondary-button" onClick={() => extractText()} disabled={loading} aria-busy={loading}><Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Extract transaction'}</button>
+            <button className="secondary-button" onClick={() => extractText(text)} disabled={loading} aria-busy={loading}><Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Extract transaction'}</button>
           </div>
+        )}
+        {mode === 'review' && (
+          <section className="voice-review" aria-label="Review extracted transactions">
+            <header className="voice-review-head">
+              <div><h3>Detected {drafts.length} transaction{drafts.length === 1 ? '' : 's'}</h3><p>Review each entry before saving.</p></div>
+              <strong>Total expenses <span>{formatMoney(drafts.reduce((sum, draft) => draft.type === 'expense' && Number.isFinite(Number(draft.amount)) && Number(draft.amount) > 0 ? sum + Number(draft.amount) * 100 : sum, 0))}</span></strong>
+            </header>
+            {sourceTranscript && <details className="source-transcript" open><summary>Transcript</summary><p>{sourceTranscript}</p></details>}
+            <div className="voice-review-list">
+              {drafts.map((draft, index) => (
+                <article className={`voice-review-item ${draft.saved ? 'saved' : ''}`} key={draft.id}>
+                  <div className="voice-review-item-head">
+                    <strong>Transaction {index + 1}</strong>
+                    {draft.saved ? <span className="review-saved">Saved</span> : <>
+                      {draft.needsReview && <span className="review-needed">Check details</span>}
+                      <button type="button" className="icon-button" aria-label={`Remove transaction ${index + 1}`} onClick={() => setDrafts((current) => current.filter((item) => item.id !== draft.id))}><Trash2 size={16} /></button>
+                    </>}
+                  </div>
+                  <div className="voice-review-grid">
+                    <label><span>Description</span><input value={draft.title} onChange={(event) => updateDraft(draft.id, 'title', event.target.value)} placeholder="Transaction title" disabled={draft.saved || batchSaving} /></label>
+                    <label><span>Amount (₹)</span><input inputMode="decimal" value={draft.amount} onChange={(event) => updateDraft(draft.id, 'amount', event.target.value)} placeholder="0.00" disabled={draft.saved || batchSaving} /></label>
+                    <label><span>Type</span><select value={draft.type} onChange={(event) => updateDraft(draft.id, 'type', event.target.value)} disabled={draft.saved || batchSaving}><option value="">Choose type</option><option value="expense">Expense</option><option value="income">Income</option></select></label>
+                    <label><span>Date</span><input type="date" value={draft.transactionDate} onChange={(event) => updateDraft(draft.id, 'transactionDate', event.target.value)} disabled={draft.saved || batchSaving} /></label>
+                    <label><span>Category</span><select value={draft.category} onChange={(event) => updateDraft(draft.id, 'category', event.target.value)} disabled={draft.saved || batchSaving}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+                    <label className="review-description"><span>Notes / payment method</span><input value={draft.description} onChange={(event) => updateDraft(draft.id, 'description', event.target.value)} placeholder="Optional" disabled={draft.saved || batchSaving} /></label>
+                  </div>
+                  {draft.saveError && <p className="review-row-error" role="alert">{draft.saveError}</p>}
+                </article>
+              ))}
+            </div>
+            <button type="button" className="secondary-button review-add" onClick={addReviewDraft} disabled={batchSaving}><Plus size={16} />Add another transaction</button>
+            <button type="button" className="primary-button" onClick={saveBatch} disabled={batchSaving || !drafts.length} aria-busy={batchSaving}>
+              {batchSaving ? 'Saving transactions…' : 'Save valid transactions'}
+            </button>
+          </section>
         )}
         {(mode === 'manual' || preview.title || preview.amount) && (
           <form className="transaction-form" onSubmit={save}>
+            {sourceTranscript && <details className="source-transcript" open><summary>Transcript</summary><p>{sourceTranscript}</p></details>}
             <div className="type-toggle"><button type="button" className={preview.type === 'expense' ? 'active expense' : ''} onClick={() => update('type', 'expense')}>Expense</button><button type="button" className={preview.type === 'income' ? 'active income' : ''} onClick={() => update('type', 'income')}>Income</button></div>
             <label className="amount-field"><span>Amount</span><div><b>₹</b><input inputMode="decimal" value={preview.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" /></div></label>
             <div className="form-grid">
@@ -463,7 +604,7 @@ export default function App() {
         <button className="sidebar-logout" onClick={logout}><LogOut size={18} /><span>Lock app</span></button>
       </aside>
       <main className="main-content">
-        {view === 'dashboard' && <Dashboard currency={currency} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+        {view === 'dashboard' && <Dashboard currency={currency} refreshKey={refreshKey} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
         {view === 'transactions' && <Transactions currency={currency} refreshKey={refreshKey} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
         {view === 'analytics' && <Analytics currency={currency} />}
         {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} onLogout={logout} />}
