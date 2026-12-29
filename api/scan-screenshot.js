@@ -77,8 +77,9 @@ async function scanWithGroq(images, apiKey) {
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
-        model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+        model: 'qwen/qwen3.8-27b',
         temperature: 0,
+        max_tokens: 2048,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: 'You extract structured personal finance transactions from payment app screenshots.' },
@@ -89,7 +90,10 @@ async function scanWithGroq(images, apiKey) {
   } finally {
     clearTimeout(timeout)
   }
-  if (!response.ok) throw new Error(`Groq vision request failed (${response.status})`)
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '')
+    throw new Error(`Groq vision request failed (${response.status}): ${errText.slice(0, 200)}`)
+  }
   const data = await response.json()
   return JSON.parse(data.choices?.[0]?.message?.content || '{}')
 }
@@ -144,9 +148,15 @@ export default async function handler(req, res) {
       ? await scanWithGemini(normalized.images, geminiKey)
       : await scanWithGroq(normalized.images, groqKey)
   } catch (error) {
+    console.error('[scan-screenshot]', error.message)
     if (error.name === 'AbortError') return res.status(504).json({ error: 'Screenshot scanning timed out. Please try again.' })
     if (error instanceof SyntaxError) return res.status(422).json({ error: 'Could not read structured transactions from that image.' })
-    return res.status(502).json({ error: 'Screenshot scanning is temporarily unavailable. Please try again.' })
+    const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
+    return res.status(502).json({
+      error: isProd
+        ? 'Screenshot scanning is temporarily unavailable. Please try again.'
+        : `Screenshot scanning failed: ${error.message}`,
+    })
   }
 
   let extracted

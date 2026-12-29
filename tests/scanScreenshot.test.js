@@ -72,10 +72,12 @@ test('normalizes screenshot images and rejects unsupported types', () => {
 
 test('scan-screenshot extracts multiple transactions using Groq vision', async () => {
   let seenUrl = ''
+  let seenModel = ''
   const res = await callScan({
     images: [sampleImage],
-    fetchImpl: async (url) => {
+    fetchImpl: async (url, options) => {
       seenUrl = url
+      seenModel = JSON.parse(options.body).model
       return {
         ok: true,
         json: async () => ({
@@ -95,6 +97,7 @@ test('scan-screenshot extracts multiple transactions using Groq vision', async (
   })
   assert.equal(res.statusCode, 200)
   assert.match(seenUrl, /api\.groq\.com/)
+  assert.equal(seenModel, 'qwen/qwen3.8-27b')
   assert.equal(res.body.transactions.length, 2)
   assert.equal(res.body.transactions[0].amount, 249.5)
   assert.equal(res.body.transactions[1].type, 'income')
