@@ -305,8 +305,19 @@ function TransactionRow({
   const longPressedRef = useRef(false)
   const swipedRef = useRef(false)
   const axisRef = useRef(null)
+  const armedRef = useRef(false)
   const [dragX, setDragX] = useState(0)
   const [dragging, setDragging] = useState(false)
+
+  const SWIPE_THRESHOLD = 72
+  const RUBBER_START = 96
+
+  function applyRubberBand(raw) {
+    const abs = Math.abs(raw)
+    const sign = raw < 0 ? -1 : 1
+    if (abs <= RUBBER_START) return raw
+    return sign * (RUBBER_START + (abs - RUBBER_START) * 0.28)
+  }
 
   function cancelHold() {
     if (holdTimerRef.current) {
@@ -320,6 +331,7 @@ function TransactionRow({
     longPressedRef.current = false
     swipedRef.current = false
     axisRef.current = null
+    armedRef.current = false
     startPosRef.current = { x: event.clientX, y: event.clientY }
     holdTimerRef.current = window.setTimeout(() => {
       holdTimerRef.current = null
@@ -343,30 +355,47 @@ function TransactionRow({
 
     if (!axisRef.current && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
       axisRef.current = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+      if (axisRef.current === 'x') {
+        try { event.currentTarget.setPointerCapture?.(event.pointerId) } catch {}
+      }
     }
     if (axisRef.current === 'x') {
       swipedRef.current = true
       setDragging(true)
-      const clamped = Math.max(-110, Math.min(110, dx))
-      setDragX(clamped)
+      const nextX = applyRubberBand(dx)
+      const isArmed = Math.abs(nextX) >= SWIPE_THRESHOLD
+      if (isArmed && !armedRef.current) {
+        armedRef.current = true
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          try { navigator.vibrate(10) } catch {}
+        }
+      } else if (!isArmed) {
+        armedRef.current = false
+      }
+      setDragX(nextX)
     }
   }
 
   function finishPointer() {
     cancelHold()
     if (axisRef.current === 'x' && !selectionMode) {
-      const threshold = 72
-      if (dragX >= threshold) {
+      if (dragX >= SWIPE_THRESHOLD) {
         onEdit(item)
-      } else if (dragX <= -threshold) {
+      } else if (dragX <= -SWIPE_THRESHOLD) {
         onDelete(item)
       }
     }
     startPosRef.current = null
     axisRef.current = null
+    armedRef.current = false
     setDragging(false)
     setDragX(0)
   }
+
+  const editProgress = dragX > 0 ? Math.min(1, dragX / SWIPE_THRESHOLD) : 0
+  const deleteProgress = dragX < 0 ? Math.min(1, Math.abs(dragX) / SWIPE_THRESHOLD) : 0
+  const editArmed = dragX >= SWIPE_THRESHOLD
+  const deleteArmed = dragX <= -SWIPE_THRESHOLD
 
   function handleRowClick(event) {
     if (event.target.closest('button')) return
@@ -400,11 +429,27 @@ function TransactionRow({
   return (
     <div className="swipe-row">
       <div className="swipe-bg" aria-hidden="true">
-        <span className="swipe-bg-edit" style={{ opacity: dragX > 8 ? Math.min(1, dragX / 68) : 0 }}>
-          <Pencil size={15} /><span>Edit</span>
+        <span
+          className={`swipe-bg-edit${editArmed ? ' is-armed' : ''}`}
+          style={{
+            opacity: editProgress,
+            width: dragX > 0 ? `${Math.max(88, dragX + 12)}px` : '0px',
+          }}
+        >
+          <span className="swipe-action-inner" style={{ transform: `scale(${editArmed ? 1.08 : 0.85 + editProgress * 0.15})` }}>
+            <Pencil size={15} /><span>Edit</span>
+          </span>
         </span>
-        <span className="swipe-bg-delete" style={{ opacity: dragX < -8 ? Math.min(1, Math.abs(dragX) / 68) : 0 }}>
-          <span>Delete</span><Trash2 size={15} />
+        <span
+          className={`swipe-bg-delete${deleteArmed ? ' is-armed' : ''}`}
+          style={{
+            opacity: deleteProgress,
+            width: dragX < 0 ? `${Math.max(96, Math.abs(dragX) + 12)}px` : '0px',
+          }}
+        >
+          <span className="swipe-action-inner" style={{ transform: `scale(${deleteArmed ? 1.08 : 0.85 + deleteProgress * 0.15})` }}>
+            <span>Delete</span><Trash2 size={15} />
+          </span>
         </span>
       </div>
       <div
@@ -414,8 +459,8 @@ function TransactionRow({
         className={`transaction-row${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
         style={{
           '--row-delay': `${Math.min(index, 6) * 40}ms`,
-          transform: dragX ? `translate3d(${dragX}px, 0, 0)` : undefined,
-          transition: dragging ? 'none' : 'transform 220ms cubic-bezier(.22, 1, .36, 1), background 140ms ease',
+          transform: dragX ? `translate3d(${dragX}px, 0, 0)` : 'translate3d(0, 0, 0)',
+          transition: dragging ? 'none' : 'transform 240ms cubic-bezier(.22, 1, .36, 1), background 140ms ease',
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

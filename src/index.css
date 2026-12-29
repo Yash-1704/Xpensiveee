@@ -2593,14 +2593,30 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
   gap: 6px;
   height: 100%;
   padding: 0 20px;
+  transition: transform 160ms cubic-bezier(.22, 1, .36, 1), opacity 140ms ease, background 160ms ease;
 }
 .swipe-bg-edit {
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  background: rgba(var(--accent-rgb), .16);
+  transform-origin: left center;
+}
+.swipe-bg-edit.is-armed {
+  background: rgba(var(--accent-rgb), .26);
 }
 .swipe-bg-delete {
+  margin-left: auto;
   color: #fb7185;
-  background: rgba(251, 113, 133, .2);
+  background: rgba(251, 113, 133, .18);
+  transform-origin: right center;
+}
+.swipe-bg-delete.is-armed {
+  background: rgba(251, 113, 133, .3);
+}
+.swipe-action-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: transform 160ms cubic-bezier(.22, 1, .36, 1);
 }
 .swipe-row .transaction-row {
   position: relative;
