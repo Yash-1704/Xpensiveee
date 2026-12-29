@@ -3105,3 +3105,5 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
   .daily-spend-panel .analytics-chart { min-height: 280px; }
   .chart-range-switch button { min-width: 29px; padding: 0 6px; }
 }
+.merge-people-panel.merge-person-detail { grid-template-columns: minmax(0, 1.5fr) minmax(180px, 1fr) auto auto; }
+@media (max-width: 760px) { .merge-people-panel.merge-person-detail { grid-template-columns: minmax(0, 1fr) auto; } .merge-people-panel.merge-person-detail > div { grid-column: 1 / -1; } .merge-people-panel.merge-person-detail .merge-target-field { grid-column: 1 / -1; } }
