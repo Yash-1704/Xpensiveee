@@ -272,6 +272,7 @@ function Dashboard({ currency, userName, onEdit, onDelete, onAdd, revision, data
   const data = cachedEntry?.data || null
   const [error, setError] = useState('')
   const [newIds, setNewIds] = useState(() => new Set())
+  const [activeCategoryIndex, setActiveCategoryIndex] = useState(null)
   const knownIdsRef = useRef(data?.recent ? new Set(data.recent.map((row) => row._id)) : null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   useEffect(() => {
@@ -298,6 +299,7 @@ function Dashboard({ currency, userName, onEdit, onDelete, onAdd, revision, data
   if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
   if (!data) return <PageSkeleton />
   const categorySpend = data.categoryRows.reduce((total, row) => total + row.amountPaise, 0)
+  const activeCategory = activeCategoryIndex !== null ? data.categoryRows[activeCategoryIndex] : null
   const months = data.monthlyRows.map((row) => ({
     name: new Date(row.year, row.month - 1).toLocaleDateString('en-IN', { month: 'short' }),
     amount: row.amountPaise / 100,
@@ -338,14 +340,57 @@ function Dashboard({ currency, userName, onEdit, onDelete, onAdd, revision, data
           <div className="panel-head"><div><span>By category</span><small>This month</small></div></div>
           {data.categoryRows.length ? (
             <>
-              <div className="category-chart"><ResponsiveContainer width="100%" height="100%">
-                <PieChart><Pie data={data.categoryRows} dataKey="amountPaise" nameKey="category" innerRadius={48} outerRadius={70} paddingAngle={3} isAnimationActive={!reducedMotion} animationDuration={560} animationEasing="ease-out">
-                  {data.categoryRows.map((row, index) => <Cell key={row.category} fill={colors[index % colors.length]} />)}
-                </Pie><Tooltip formatter={(value) => formatMoney(value, currency)} wrapperClassName="chart-tooltip" contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} /></PieChart>
-              </ResponsiveContainer><div className="category-center"><span>Spent this month</span><strong>{formatMoney(categorySpend, currency)}</strong></div></div>
-              <div className="category-list">{data.categoryRows.slice(0, 5).map((row, index) => (
-                <div key={row.category}><span><i style={{ background: colors[index % colors.length] }} />{row.category}</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>
-              ))}</div>
+              <div className="category-chart" onMouseLeave={() => setActiveCategoryIndex(null)}><ResponsiveContainer width="100%" height="100%">
+                <PieChart><Pie
+                  data={data.categoryRows}
+                  dataKey="amountPaise"
+                  nameKey="category"
+                  innerRadius={58}
+                  outerRadius={73}
+                  paddingAngle={4}
+                  cornerRadius={6}
+                  stroke="none"
+                  isAnimationActive={!reducedMotion}
+                  animationDuration={560}
+                  animationEasing="ease-out"
+                >
+                  {data.categoryRows.map((row, index) => {
+                    const isActive = activeCategoryIndex === index
+                    const isDimmed = activeCategoryIndex !== null && !isActive
+                    return (
+                      <Cell
+                        key={row.category}
+                        fill={colors[index % colors.length]}
+                        fillOpacity={isDimmed ? 0.3 : 1}
+                        onMouseEnter={() => setActiveCategoryIndex(index)}
+                        onClick={() => setActiveCategoryIndex((prev) => (prev === index ? null : index))}
+                      />
+                    )
+                  })}
+                </Pie></PieChart>
+              </ResponsiveContainer><div className="category-center"><span>{activeCategory ? activeCategory.category : 'Spent this month'}</span><strong>{formatMoney(activeCategory ? activeCategory.amountPaise : categorySpend, currency)}</strong></div></div>
+              <div className="category-list" onMouseLeave={() => setActiveCategoryIndex(null)}>{data.categoryRows.slice(0, 5).map((row, index) => {
+                const isActive = activeCategoryIndex === index
+                const isDimmed = activeCategoryIndex !== null && !isActive
+                const pct = categorySpend > 0 ? Math.round((row.amountPaise / categorySpend) * 100) : 0
+                return (
+                  <button
+                    type="button"
+                    key={row.category}
+                    className={`${isActive ? 'is-active' : ''}${isDimmed ? ' is-dimmed' : ''}`}
+                    onMouseEnter={() => setActiveCategoryIndex(index)}
+                    onFocus={() => setActiveCategoryIndex(index)}
+                    onBlur={() => setActiveCategoryIndex(null)}
+                    onClick={() => setActiveCategoryIndex((prev) => (prev === index ? null : index))}
+                  >
+                    <span><i style={{ background: colors[index % colors.length] }} />{row.category}</span>
+                    <span className="category-row-meta">
+                      <em className="category-pct">{pct}%</em>
+                      <strong>{formatMoney(row.amountPaise, currency)}</strong>
+                    </span>
+                  </button>
+                )
+              })}</div>
             </>
           ) : <EmptyState text="No expenses this month" />}
         </section>
@@ -520,7 +565,21 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
   )
 }
 
-function Settings({ currency, setCurrency, theme, setTheme, onLogout }) {
+const ACCENT_PRESETS = [
+  { id: 'ivory', label: 'Ivory', color: '#EFE6D8' },
+  { id: 'mint', label: 'Mint', color: '#34D399' },
+  { id: 'sky', label: 'Sky Blue', color: '#38BDF8' },
+  { id: 'indigo', label: 'Indigo', color: '#818CF8' },
+  { id: 'amber', label: 'Amber', color: '#FBBF24' },
+  { id: 'rose', label: 'Coral Rose', color: '#FB7185' },
+]
+const VALID_ACCENT_IDS = new Set(ACCENT_PRESETS.map((preset) => preset.id))
+function readStoredAccent() {
+  const stored = localStorage.getItem('xpensivee-accent')
+  return stored && VALID_ACCENT_IDS.has(stored) ? stored : 'ivory'
+}
+
+function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, onLogout }) {
   async function exportCsv() {
     const response = await api('/api/export')
     const blob = await response.blob()
@@ -531,12 +590,39 @@ function Settings({ currency, setCurrency, theme, setTheme, onLogout }) {
     anchor.click()
     URL.revokeObjectURL(url)
   }
+  const activeAccent = ACCENT_PRESETS.find((preset) => preset.id === accent) || ACCENT_PRESETS[0]
   return (
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}><div><p>Preferences</p><h1>Settings</h1></div></header>
       <section className="settings-list reveal" style={{ '--stagger': '50ms' }}>
         <div className="settings-row"><div><strong>Theme</strong><span>Choose your preferred appearance</span></div>
           <div className="segmented"><button className={theme === 'dark' ? 'active' : ''} onClick={() => setTheme('dark')}><Moon size={16} />Dark</button><button className={theme === 'light' ? 'active' : ''} onClick={() => setTheme('light')}><Sun size={16} />Light</button></div>
+        </div>
+        <div className="settings-row settings-accent-row">
+          <div><strong>Accent Color</strong><span>Highlight color across the app</span></div>
+          <div className="accent-picker-control">
+            <span className="accent-picker-label">{activeAccent.label}</span>
+            <div className="accent-swatches" role="radiogroup" aria-label="Accent color">
+              {ACCENT_PRESETS.map((preset) => {
+                const isSelected = preset.id === activeAccent.id
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    aria-label={preset.label}
+                    title={preset.label}
+                    className={`accent-swatch${isSelected ? ' active' : ''}`}
+                    style={{ '--swatch-color': preset.color }}
+                    onClick={() => setAccent(preset.id)}
+                  >
+                    <span />
+                  </button>
+                )
+              })}
+            </div>
+          </div>
         </div>
         <div className="settings-row"><div><strong>Currency</strong><span>Used throughout the application</span></div>
           <select value={currency} onChange={(event) => setCurrency(event.target.value)}><option value="INR">INR · ₹</option><option value="USD">USD · $</option><option value="EUR">EUR · €</option></select>
@@ -1260,6 +1346,7 @@ export default function App() {
   const [userName, setUserName] = useState(() => localStorage.getItem('xpensivee-user-name') || '')
   const [currency, setCurrency] = useState(() => localStorage.getItem('xpensivee-currency') || 'INR')
   const [theme, setTheme] = useState(() => localStorage.getItem('xpensivee-theme') || 'dark')
+  const [accent, setAccent] = useState(readStoredAccent)
   const reducedMotion = usePrefersReducedMotion()
 
   useEffect(() => {
@@ -1273,6 +1360,10 @@ export default function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#09090b' : '#f5f7fa')
     localStorage.setItem('xpensivee-theme', theme)
   }, [theme])
+  useEffect(() => {
+    document.documentElement.dataset.accent = accent
+    localStorage.setItem('xpensivee-accent', accent)
+  }, [accent])
   useEffect(() => { localStorage.setItem('xpensivee-currency', currency) }, [currency])
   useEffect(() => {
     let timer
@@ -1341,7 +1432,7 @@ export default function App() {
           {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onOpenOwes={() => setView('owes')} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
           {view === 'owes' && <OwesView api={api} currency={currency} dataCache={dataCache} revision={revision} InlineMicButton={InlineMicButton} DatePillInput={DatePillInput} onNotify={setToast} />}
           {view === 'analytics' && <Analytics currency={currency} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} />}
-          {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} onLogout={logout} />}
+          {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} accent={accent} setAccent={setAccent} onLogout={logout} />}
         </div>
       </main>
       <MobileDock view={view} onNavigate={setView} onAdd={() => setModal({})} />

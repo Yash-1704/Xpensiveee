@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
@@ -12,6 +13,24 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Xpensivee</title>
+    <script>
+      (function () {
+        var validAccents = { ivory: 1, mint: 1, sky: 1, indigo: 1, amber: 1, rose: 1 };
+        try {
+          var theme = localStorage.getItem('xpensivee-theme');
+          if (theme === 'light' || theme === 'dark') {
+            document.documentElement.dataset.theme = theme;
+          } else {
+            document.documentElement.dataset.theme = 'dark';
+          }
+          var accent = localStorage.getItem('xpensivee-accent');
+          document.documentElement.dataset.accent = accent && validAccents[accent] ? accent : 'ivory';
+        } catch (e) {
+          document.documentElement.dataset.theme = 'dark';
+          document.documentElement.dataset.accent = 'ivory';
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

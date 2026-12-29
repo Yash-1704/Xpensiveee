@@ -1,6 +1,6 @@
-const CACHE = 'xpensivee-static-v4'
+const CACHE = 'xpensivee-static-v5'
 const ASSETS = [
-  '/', '/manifest.webmanifest', '/icon.svg', '/favicon.svg',
+  '/', '/manifest.webmanifest', '/icon.svg', '/favicon.svg', '/favicon.ico',
   '/icons/favicon-32.png', '/icons/apple-touch-icon.png',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png',
 ]
