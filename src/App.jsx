@@ -498,6 +498,7 @@ function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
   const [categoryLoading, setCategoryLoading] = useState(false)
   const [categoryError, setCategoryError] = useState('')
   const [activeCategoryIndex, setActiveCategoryIndex] = useState(null)
+  const [activeTrendIndex, setActiveTrendIndex] = useState(null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const categoryCacheKey = `dashboard:category:${categoryMonth}`
   const categoryEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(categoryCacheKey))
@@ -544,6 +545,7 @@ function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
   const months = data.monthlyRows.map((row) => ({
     name: new Date(row.year, row.month - 1).toLocaleDateString('en-IN', { month: 'short' }),
     amount: row.amountPaise / 100,
+    key: `${row.year}-${String(row.month).padStart(2, '0')}`,
   }))
   return (
     <div className="page-stack dashboard-page">
@@ -566,13 +568,26 @@ function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
         <section className="chart-section editorial-card reveal" style={{ '--stagger': '110ms' }}>
           <div className="panel-head"><div><span>Spending trend</span><small>Last 6 months</small></div></div>
           {months.length ? (
-            <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%">
+            <div className="chart-wrap" onMouseLeave={() => setActiveTrendIndex(null)}><ResponsiveContainer width="100%" height="100%">
               <BarChart data={months} barCategoryGap={months.length <= 3 ? '22%' : months.length <= 6 ? '28%' : '36%'} margin={{ top: 8, right: 6, bottom: 0, left: -24 }}>
+                <defs>
+                  <linearGradient id="trend-bar-champagne" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent-bar-top)" /><stop offset="100%" stopColor="var(--accent-grad-end)" /></linearGradient>
+                  <linearGradient id="trend-bar-selected" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent-hover)" /><stop offset="100%" stopColor="var(--accent-grad-start)" /></linearGradient>
+                  <linearGradient id="trend-bar-muted" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="rgba(var(--accent-rgb), .28)" /><stop offset="100%" stopColor="rgba(var(--accent-rgb), .08)" /></linearGradient>
+                </defs>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="name" tick={{ fill: 'var(--muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
                 <Tooltip wrapperClassName="chart-tooltip trend-chart-tooltip" position={{ y: 2 }} allowEscapeViewBox={{ x: false, y: false }} cursor={false} content={({ active, payload, label }) => active && payload?.length ? <div className="trend-tooltip-pill">{label} · {formatCompactChartMoney(Number(payload[0].value) || 0, currency)}</div> : null} />
-                <Bar dataKey="amount" fill="var(--brand)" barSize={months.length <= 3 ? 82 : months.length <= 6 ? 52 : 30} radius={[10, 10, 4, 4]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
+                <Bar dataKey="amount" fill="url(#trend-bar-muted)" barSize={months.length <= 3 ? 82 : months.length <= 6 ? 52 : 30} radius={[9, 9, 0, 0]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out">
+                  {months.map((month, index) => {
+                    const isCurrentMonth = month.key === thisMonth
+                    const isSelected = activeTrendIndex === index
+                    const isHighlighted = isCurrentMonth || isSelected
+                    const gradient = isSelected ? 'selected' : isHighlighted ? 'champagne' : 'muted'
+                    return <Cell key={month.key} fill={`url(#trend-bar-${gradient})`} stroke={isHighlighted ? 'rgba(var(--accent-rgb), .25)' : 'transparent'} strokeWidth={isHighlighted ? 1 : 0} style={isSelected ? { filter: 'drop-shadow(0 0 5px rgba(var(--accent-rgb), .2))' } : undefined} onMouseEnter={() => setActiveTrendIndex(index)} onClick={() => setActiveTrendIndex(index)} />
+                  })}
+                </Bar>
               </BarChart>
             </ResponsiveContainer></div>
           ) : <EmptyState text="Log an expense to start your spending trend." />}
