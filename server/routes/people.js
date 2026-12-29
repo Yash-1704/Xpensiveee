@@ -73,6 +73,14 @@ export default async function handler(req, res) {
         { returnDocument: 'after' },
       )
       if (!updated) return res.status(404).json({ error: 'Person not found.' })
+      const linkedOwes = await owesCol.find({ personId: id, ownerId, direction: 'they_owe' }, { projection: { _id: 1 } }).toArray()
+      const linkedOweIds = linkedOwes.map((entry) => String(entry._id))
+      if (linkedOweIds.length) {
+        await db.collection('transactions').updateMany(
+          { ownerId, linkedOweId: { $in: linkedOweIds } },
+          { $set: { title: `Lent to ${name}`, updatedAt: new Date() } },
+        )
+      }
       return res.status(200).json({ person: updated })
     }
 

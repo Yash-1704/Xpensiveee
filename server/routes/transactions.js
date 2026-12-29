@@ -137,11 +137,17 @@ export default async function handler(req, res) {
         if (!ObjectId.isValid(req.query.id)) return res.status(400).json({ error: 'Invalid transaction id' })
         id = new ObjectId(req.query.id)
       } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
-      const existing = await collection.findOne({ _id: id, ownerId: req.userId }, { projection: { linkedOweId: 1 } })
+      const existing = await collection.findOne({ _id: id, ownerId: req.userId }, { projection: { linkedOweId: 1, groupId: 1 } })
       const result = await collection.deleteOne({ _id: id, ownerId: req.userId })
       if (!result.deletedCount) return res.status(404).json({ error: 'Transaction not found' })
       const linkedOweId = existing?.linkedOweId
       if (linkedOweId && ObjectId.isValid(linkedOweId)) await db.collection('owes').deleteOne({ _id: new ObjectId(linkedOweId), ownerId: req.userId })
+      if (existing?.groupId) {
+        const remaining = await collection.find({ ownerId: req.userId, groupId: existing.groupId }, { projection: { _id: 1 } }).toArray()
+        if (remaining.length === 1) {
+          await collection.updateOne({ _id: remaining[0]._id, ownerId: req.userId }, { $unset: { groupId: '', groupTitle: '' }, $set: { updatedAt: new Date() } })
+        }
+      }
       return res.status(200).json({ deleted: true })
     }
 
