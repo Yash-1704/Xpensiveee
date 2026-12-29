@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import {
   BarChart3, Calendar, Check, ChevronLeft, ChevronRight, Download, ImagePlus, LayoutDashboard,
   Layers3, Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, Users, WalletCards,
-  X, Pencil, Sparkles, LogOut, UserRound,
+  X, Sparkles, LogOut, UserRound,
 } from 'lucide-react'
 import {
   Area, AreaChart, BarChart, Bar, CartesianGrid, PieChart, Pie, Cell,
@@ -369,21 +369,6 @@ function TransactionRow({
   const holdTimerRef = useRef(null)
   const startPosRef = useRef(null)
   const longPressedRef = useRef(false)
-  const swipedRef = useRef(false)
-  const axisRef = useRef(null)
-  const armedRef = useRef(false)
-  const [dragX, setDragX] = useState(0)
-  const [dragging, setDragging] = useState(false)
-
-  const SWIPE_THRESHOLD = 72
-  const RUBBER_START = 96
-
-  function applyRubberBand(raw) {
-    const abs = Math.abs(raw)
-    const sign = raw < 0 ? -1 : 1
-    if (abs <= RUBBER_START) return raw
-    return sign * (RUBBER_START + (abs - RUBBER_START) * 0.28)
-  }
 
   function cancelHold() {
     if (holdTimerRef.current) {
@@ -395,15 +380,10 @@ function TransactionRow({
   function handlePointerDown(event) {
     if (event.button !== 0 || event.target.closest('button')) return
     longPressedRef.current = false
-    swipedRef.current = false
-    axisRef.current = null
-    armedRef.current = false
     startPosRef.current = { x: event.clientX, y: event.clientY }
     holdTimerRef.current = window.setTimeout(() => {
       holdTimerRef.current = null
       longPressedRef.current = true
-      setDragX(0)
-      setDragging(false)
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
         try { navigator.vibrate(12) } catch {}
       }
@@ -412,65 +392,21 @@ function TransactionRow({
   }
 
   function handlePointerMove(event) {
-    if (!startPosRef.current) return
+    if (!holdTimerRef.current || !startPosRef.current) return
     const dx = event.clientX - startPosRef.current.x
     const dy = event.clientY - startPosRef.current.y
-    const dist = Math.hypot(dx, dy)
-    if (dist > 8) cancelHold()
-    if (selectionMode) return
-
-    if (!axisRef.current && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
-      axisRef.current = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
-      if (axisRef.current === 'x') {
-        try { event.currentTarget.setPointerCapture?.(event.pointerId) } catch {}
-      }
-    }
-    if (axisRef.current === 'x') {
-      swipedRef.current = true
-      setDragging(true)
-      const nextX = applyRubberBand(dx)
-      const isArmed = Math.abs(nextX) >= SWIPE_THRESHOLD
-      if (isArmed && !armedRef.current) {
-        armedRef.current = true
-        if (typeof navigator !== 'undefined' && navigator.vibrate) {
-          try { navigator.vibrate(10) } catch {}
-        }
-      } else if (!isArmed) {
-        armedRef.current = false
-      }
-      setDragX(nextX)
-    }
+    if (Math.hypot(dx, dy) > 8) cancelHold()
   }
 
   function finishPointer() {
     cancelHold()
-    if (axisRef.current === 'x' && !selectionMode) {
-      if (dragX >= SWIPE_THRESHOLD) {
-        window.setTimeout(() => onEdit(item), 180)
-      } else if (dragX <= -SWIPE_THRESHOLD) {
-        onDelete(item)
-      }
-    }
     startPosRef.current = null
-    axisRef.current = null
-    armedRef.current = false
-    setDragging(false)
-    setDragX(0)
   }
-
-  const editProgress = dragX > 0 ? Math.min(1, dragX / SWIPE_THRESHOLD) : 0
-  const deleteProgress = dragX < 0 ? Math.min(1, Math.abs(dragX) / SWIPE_THRESHOLD) : 0
-  const editArmed = dragX >= SWIPE_THRESHOLD
-  const deleteArmed = dragX <= -SWIPE_THRESHOLD
 
   function handleRowClick(event) {
     if (event.target.closest('button')) return
     if (longPressedRef.current) {
       longPressedRef.current = false
-      return
-    }
-    if (swipedRef.current) {
-      swipedRef.current = false
       return
     }
     if (selectionMode || event.shiftKey || event.ctrlKey || event.metaKey) {
@@ -493,40 +429,13 @@ function TransactionRow({
   }
 
   return (
-    <div className="swipe-row">
-      <div className="swipe-bg" aria-hidden="true">
-        <span
-          className={`swipe-bg-edit${editArmed ? ' is-armed' : ''}`}
-          style={{
-            opacity: editProgress,
-            width: dragX > 0 ? `${Math.max(88, dragX + 12)}px` : '0px',
-          }}
-        >
-          <span className="swipe-action-inner" style={{ transform: `scale(${editArmed ? 1.08 : 0.85 + editProgress * 0.15})` }}>
-            <Pencil size={15} /><span>Edit</span>
-          </span>
-        </span>
-        <span
-          className={`swipe-bg-delete${deleteArmed ? ' is-armed' : ''}`}
-          style={{
-            opacity: deleteProgress,
-            width: dragX < 0 ? `${Math.max(96, Math.abs(dragX) + 12)}px` : '0px',
-          }}
-        >
-          <span className="swipe-action-inner" style={{ transform: `scale(${deleteArmed ? 1.08 : 0.85 + deleteProgress * 0.15})` }}>
-            <span>Delete</span><Trash2 size={15} />
-          </span>
-        </span>
-      </div>
       <div
         role="button"
         tabIndex={0}
-        aria-label={`${item.title}, ${item.type === 'income' ? 'plus' : 'minus'} ${formatMoney(item.amountPaise, currency)}. Click or swipe right to edit, swipe left to delete.`}
+        aria-label={`${item.title}, ${item.type === 'income' ? 'plus' : 'minus'} ${formatMoney(item.amountPaise, currency)}. Tap to edit. Press and hold for actions.`}
         className={`transaction-row necessity-${item.necessity || 'useful'}${item.linkedOweId ? ' lending-row' : ''}${item.isSettled ? ' lending-settled' : ''}${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
         style={{
           '--row-delay': `${Math.min(index, 6) * 40}ms`,
-          transform: dragX ? `translate3d(${dragX}px, 0, 0)` : 'translate3d(0, 0, 0)',
-          transition: dragging ? 'none' : 'transform 240ms cubic-bezier(.22, 1, .36, 1), background 140ms ease',
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -536,7 +445,7 @@ function TransactionRow({
         onKeyDown={handleKeyDown}
       >
         <div className="row-select-wrap">
-          <div className={`category-dot ${item.type === 'income' ? 'income' : ''}`}>{item.category?.charAt(0) || 'O'}</div>
+          <div className={`category-dot necessity-${item.necessity || 'useful'}`}>{item.title?.trim().charAt(0)?.toLocaleUpperCase() || 'O'}</div>
           <button
             type="button"
             className="row-select-check"
@@ -558,7 +467,6 @@ function TransactionRow({
           <span>{item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}</span>
         </div>
       </div>
-    </div>
   )
 }
 
@@ -934,7 +842,7 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
                 const groupNecessity = Object.keys(necessityCounts).sort((a, b) => necessityCounts[b] - necessityCounts[a] || necessityPriority[b] - necessityPriority[a])[0]
                 rendered.push(<div className={`transaction-bundle${expanded ? ' is-expanded' : ''}`} key={`bundle-${item.groupId}`}>
                   <button type="button" className={`bundle-header necessity-${groupNecessity}`} aria-expanded={expanded} onClick={() => setExpandedGroups((current) => { const next = new Set(current); if (next.has(item.groupId)) next.delete(item.groupId); else next.add(item.groupId); return next })}>
-                    <span className="bundle-icon"><Layers3 size={17} /></span><span className="bundle-main"><span className="bundle-title-line"><strong>{item.groupTitle}</strong><small>· {children.length} items{settledCount ? ` · ${settledCount} settled` : ''}</small></span><span className="transaction-date">{formatHumanDate(item.transactionDate)}</span></span><strong className={`bundle-total transaction-amount ${totalPaise >= 0 ? 'income' : 'expense'}`}>{totalPaise > 0 ? '+' : totalPaise < 0 ? '-' : ''}{formatMoney(Math.abs(totalPaise), currency)}</strong><ChevronRight className="bundle-chevron" size={15} />
+                    <span className="bundle-icon"><Layers3 size={17} /></span><span className="bundle-main"><span className="bundle-title-line"><strong>{item.groupTitle}</strong><small>· {children.length} items{settledCount ? ` · ${settledCount} settled` : ''}</small></span><span className="transaction-date">{formatHumanDate(item.transactionDate)}</span></span><strong className={`bundle-total transaction-amount ${totalPaise >= 0 ? 'income' : 'expense'}`}>{totalPaise > 0 ? '+' : totalPaise < 0 ? '-' : ''}{formatMoney(Math.abs(totalPaise), currency)}</strong>
                   </button>
                   <div className="bundle-body" aria-hidden={!expanded}><div className="bundle-content"><div className="bundle-children">{children.map((child, childIndex) => <TransactionRow key={child._id} item={child} currency={currency} onEdit={onEdit} onDelete={onDelete} isNew={newIds.has(child._id)} index={groupIndex * 20 + index + childIndex} selected={selectedIds.has(child._id)} selectionMode={selectionMode} onToggleSelect={toggle} onStartSelect={selectOnly} />)}</div><button type="button" className="bundle-ungroup" tabIndex={expanded ? 0 : -1} onClick={() => ungroup(children)}>Ungroup</button></div></div>
                 </div>)
