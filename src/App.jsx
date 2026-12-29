@@ -493,9 +493,8 @@ function TransactionRow({
         </div>
         <div className="transaction-main">
           <strong>{item.title}</strong>
-          <span>{item.category}</span>
+          <span>{item.category}{item.linkedOweId && <> · <em className={`lending-inline-status${item.isSettled ? ' is-settled' : ''}`}>{item.isSettled ? 'Settled' : 'Pending'}</em></>}</span>
           <span className={`transaction-date${isTodayDate(item.transactionDate) ? ' date-today' : ''}`}>{formatHumanDate(item.transactionDate)}</span>
-          {item.linkedOweId && <span className={`lending-status${item.isSettled ? ' is-settled' : ''}`}>{item.isSettled ? 'Settled' : 'Pending Owe'}</span>}
         </div>
         <div className={`transaction-amount ${item.type}`}>
           <span>{item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}</span>
@@ -572,7 +571,7 @@ function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
   const categorySpend = categoryRows.reduce((total, row) => total + row.amountPaise, 0)
   const elapsedDays = Number(todayIso().slice(-2))
   const dailyAverage = elapsedDays ? Math.round(data.monthExpense / elapsedDays) : 0
-  const monthDifference = data.monthExpense - (data.previousExpense || 0)
+  const miscellaneousPaise = data.categoryRows.find((row) => row.category === 'Other')?.amountPaise || 0
   const activeCategory = activeCategoryIndex !== null ? categoryRows[activeCategoryIndex] : null
   const months = data.monthlyRows.map((row) => ({
     name: new Date(row.year, row.month - 1).toLocaleDateString('en-IN', { month: 'short' }),
@@ -592,7 +591,7 @@ function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
         <div className="balance-details">
           <div><span>Spent today</span><strong>{formatMoney(data.todayExpense, currency)}</strong></div>
           <div><span>Daily average</span><strong>{formatMoney(dailyAverage, currency)}</strong></div>
-          <div><span>vs Last month</span><strong className={`month-delta${monthDifference > 0 ? ' is-higher' : monthDifference < 0 ? ' is-lower' : ''}`}>{monthDifference > 0 ? '+' : monthDifference < 0 ? '−' : ''}{formatMoney(Math.abs(monthDifference), currency)}</strong></div>
+          <div><span>Miscellaneous</span><strong>{formatMoney(miscellaneousPaise, currency)}</strong></div>
         </div>
       </section>
       <div className="dashboard-grid">
@@ -719,6 +718,7 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
   const previousQuery = limit > 20 ? new URLSearchParams({ page: '1', limit: String(limit - 20), ...effectiveFilters }).toString() : ''
   const previousItems = previousQuery ? (dataCache.get(`transactions:${previousQuery}`)?.data?.items || []) : []
   const items = cachedEntry?.data?.items || previousItems
+  const monthTotals = cachedEntry?.data?.monthTotals || dataCache.get(`transactions:${previousQuery}`)?.data?.monthTotals || {}
   const total = cachedEntry?.data?.total || dataCache.get(`transactions:${previousQuery}`)?.data?.total || 0
   const hasMore = items.length < total
   const loading = !cachedEntry?.data && limit === 20
@@ -853,7 +853,7 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
       <section className="transaction-list transaction-group reveal" style={{ '--stagger': '90ms' }}>
         {loading ? <PageSkeleton variant="transactions" /> : transactionGroups.length ? transactionGroups.map(([monthKey, monthItems], groupIndex) => (
           <div className="transaction-month-group" key={monthKey}>
-            <h2 className="transaction-month-heading">{monthKey === 'undated' ? 'Undated' : new Date(`${monthKey}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</h2>
+            <div className="transaction-month-heading"><h2>{monthKey === 'undated' ? 'Undated' : new Date(`${monthKey}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</h2>{monthKey !== 'undated' && <strong>{formatMoney(monthTotals[monthKey] || 0, currency)}</strong>}</div>
             {(() => {
               const rendered = []
               const seenGroups = new Set()
@@ -866,10 +866,12 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
                 seenGroups.add(item.groupId)
                 const children = monthItems.filter((row) => row.groupId === item.groupId)
                 const expanded = expandedGroups.has(item.groupId)
-                const totalPaise = children.reduce((sum, row) => sum + (row.type === 'income' ? row.amountPaise : -row.amountPaise), 0)
+                const activeChildren = children.filter((row) => !row.isSettled)
+                const settledCount = children.length - activeChildren.length
+                const totalPaise = activeChildren.reduce((sum, row) => sum + (row.type === 'income' ? row.amountPaise : -row.amountPaise), 0)
                 rendered.push(<div className={`transaction-bundle${expanded ? ' is-expanded' : ''}`} key={`bundle-${item.groupId}`}>
                   <button type="button" className="bundle-header" aria-expanded={expanded} onClick={() => setExpandedGroups((current) => { const next = new Set(current); if (next.has(item.groupId)) next.delete(item.groupId); else next.add(item.groupId); return next })}>
-                    <span className="bundle-icon"><Layers3 size={17} /></span><span className="bundle-main"><strong>{item.groupTitle}</strong><small>{children.length} items · {formatHumanDate(item.transactionDate)}</small></span><strong className="bundle-total">{formatMoney(totalPaise, currency)}</strong><ChevronRight className="bundle-chevron" size={17} />
+                    <span className="bundle-icon"><Layers3 size={17} /></span><span className="bundle-main"><strong>{item.groupTitle}</strong><small>{children.length} items{settledCount ? ` · ${settledCount} settled` : ''} · {formatHumanDate(item.transactionDate)}</small></span><strong className={`bundle-total transaction-amount ${totalPaise >= 0 ? 'income' : 'expense'}`}>{totalPaise > 0 ? '+' : totalPaise < 0 ? '-' : ''}{formatMoney(Math.abs(totalPaise), currency)}</strong><ChevronRight className="bundle-chevron" size={15} />
                   </button>
                   <div className="bundle-body" aria-hidden={!expanded}><div className="bundle-children">{children.map((child, childIndex) => <TransactionRow key={child._id} item={child} currency={currency} onEdit={onEdit} onDelete={onDelete} isNew={newIds.has(child._id)} index={groupIndex * 20 + index + childIndex} selected={selectedIds.has(child._id)} selectionMode={selectionMode} onToggleSelect={toggle} onStartSelect={selectOnly} />)}</div><button type="button" className="bundle-ungroup" onClick={() => ungroup(children)}>Ungroup</button></div>
                 </div>)
@@ -895,6 +897,7 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
   const [error, setError] = useState('')
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const [categoryMonth, setCategoryMonth] = useState('all')
+  const [necessityPeriod, setNecessityPeriod] = useState('month')
   useEffect(() => {
     let active = true
     if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
@@ -920,14 +923,15 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
   const thisMonthSpend = monthly.find((row) => row.month === thisMonth)?.expense || 0
   const prevMonthSpend = monthly.find((row) => row.month === prevMonth)?.expense || 0
   const todayDay = Number(todayIso().slice(-2))
-  const thisMonthDays = daily.filter((row) => row.date.startsWith(thisMonth))
-  const highestDay = thisMonthDays.reduce((best, row) => row.expense > (best?.expense || 0) ? row : best, null)
-  const largestExpense = data.largestExpense
-  const necessityStats = ['essential', 'useful', 'avoidable'].map((necessity) => ({ necessity, amountPaise: data.necessity?.find((row) => row.necessity === necessity)?.amountPaise || 0 }))
+  const [, prevMonthNumber] = prevMonth.split('-').map(Number)
+  const [prevYearNumber] = prevMonth.split('-').map(Number)
+  const previousMonthDays = new Date(prevYearNumber, prevMonthNumber, 0).getDate()
+  const yearTotalPaise = data.yearTotalPaise || 0
+  const necessitySource = necessityPeriod === 'all' ? data.necessityAll : data.necessity
+  const necessityStats = ['essential', 'useful', 'avoidable'].map((necessity) => ({ necessity, amountPaise: necessitySource?.find((row) => row.necessity === necessity)?.amountPaise || 0 }))
   const necessityTotal = necessityStats.reduce((sum, row) => sum + row.amountPaise, 0)
   const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
   const fullDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-  const monthChange = thisMonthSpend - prevMonthSpend
   const dailyTickCount = Math.min(5, daily.length)
   const dailyTicks = daily.length < 2 ? daily.map((row) => row.date) : Array.from({ length: dailyTickCount }, (_, index) => daily[Math.round(index * (daily.length - 1) / (dailyTickCount - 1))].date)
   return (
@@ -936,15 +940,16 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
       {error && <div className="error-banner" role="alert">Could not refresh analytics. Showing the last saved view.</div>}
       <div className="analytics-grid">
         <section className="analytics-panel analytics-highlights editorial-card reveal" style={{ '--stagger': '50ms' }}>
-          <div className="panel-head"><div><span>Spending highlights</span><small>This month</small></div></div>
+          <div className="panel-head"><div><span>Spending pace</span><small>Year and month averages</small></div></div>
           <div className="spending-stats-grid">
-            <div className="spending-stat"><span>Avg daily spend</span><strong>{formatMoney(todayDay ? thisMonthSpend * 100 / todayDay : 0, currency)}</strong><small>Month to date</small></div>
-            <div className="spending-stat"><span>Highest spending day</span><strong>{formatMoney((highestDay?.expense || 0) * 100, currency)}</strong><small>{highestDay ? shortDate(highestDay.date) : 'No spending yet'}</small></div>
-            <div className="spending-stat"><span>Largest single expense</span><strong>{largestExpense ? formatMoney(largestExpense.amountPaise, currency) : formatMoney(0, currency)}</strong><small>{largestExpense ? `${largestExpense.title || largestExpense.description || 'Expense'} · ${shortDate(toDateIso(largestExpense.transactionDate))}` : 'No expenses yet'}</small></div>
-            <div className="spending-stat"><span>Month over month</span><strong className={monthChange > 0 ? 'negative' : monthChange < 0 ? 'positive' : ''}>{monthChange > 0 ? '+' : monthChange < 0 ? '−' : ''}{formatMoney(Math.abs(monthChange) * 100, currency)}</strong><small>vs {formatMonthKey(prevMonth)}</small></div>
+            <div className="spending-stat"><span>Avg monthly spend (this year)</span><strong>{formatMoney(data.yearElapsedMonths ? yearTotalPaise / data.yearElapsedMonths : 0, currency)}</strong><small>{data.yearElapsedMonths || 0} elapsed months</small></div>
+            <div className="spending-stat"><span>Avg daily spend (this year)</span><strong>{formatMoney(data.yearElapsedDays ? yearTotalPaise / data.yearElapsedDays : 0, currency)}</strong><small>{data.yearElapsedDays || 0} elapsed days</small></div>
+            <div className="spending-stat"><span>Avg daily spend (this month)</span><strong>{formatMoney(todayDay ? thisMonthSpend * 100 / todayDay : 0, currency)}</strong><small>{todayDay} elapsed days</small></div>
+            <div className="spending-stat"><span>Avg daily spend (last month)</span><strong>{formatMoney(previousMonthDays ? prevMonthSpend * 100 / previousMonthDays : 0, currency)}</strong><small>{formatMonthKey(prevMonth)} · {previousMonthDays} days</small></div>
           </div>
           <div className="necessity-breakdown">
-            <div className="necessity-segmented-bar" role="img" aria-label={`Current month spending split: ${necessityStats.map((row) => `${row.necessity} ${necessityTotal ? Math.round(row.amountPaise / necessityTotal * 100) : 0}%`).join(', ')}`}>
+            <div className="necessity-head"><strong>Essential / Useful / Avoidable</strong><select className="analytics-month-select" aria-label="Necessity spending period" value={necessityPeriod} onChange={(event) => setNecessityPeriod(event.target.value)}><option value="month">This month</option><option value="all">All time</option></select></div>
+            <div className="necessity-segmented-bar" role="img" aria-label={`${necessityPeriod === 'month' ? 'Current month' : 'All time'} spending split: ${necessityStats.map((row) => `${row.necessity} ${necessityTotal ? Math.round(row.amountPaise / necessityTotal * 100) : 0}%`).join(', ')}`}>
               {necessityStats.map((row) => <span key={row.necessity} className={`necessity-fill necessity-${row.necessity}`} style={{ width: `${necessityTotal ? row.amountPaise / necessityTotal * 100 : 0}%` }} />)}
             </div>
             <div className="necessity-breakdown-legend">{necessityStats.map((row) => <div key={row.necessity}><span><i className={`necessity-dot necessity-${row.necessity}`} />{row.necessity} · {necessityTotal ? Math.round(row.amountPaise / necessityTotal * 100) : 0}%</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>)}</div>
@@ -1005,6 +1010,7 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, u
   const [passwordFeedback, setPasswordFeedback] = useState(null)
   const [profileBusy, setProfileBusy] = useState(false)
   const [passwordBusy, setPasswordBusy] = useState(false)
+  const [profileEditing, setProfileEditing] = useState(false)
   async function saveProfile(event) {
     event.preventDefault()
     setProfileBusy(true); setProfileFeedback(null)
@@ -1044,21 +1050,31 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, u
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}><div><p>Preferences</p><h1>Settings</h1></div></header>
       <section className="settings-list reveal" style={{ '--stagger': '50ms' }}>
-        <div className="settings-profile-block">
-          <div className="settings-section-head"><h2>Profile &amp; Security</h2><span>Personal account</span></div>
-          <form className="settings-profile-form" onSubmit={saveProfile}>
-            <label><span>Name</span><input value={profileName} onChange={(event) => setProfileName(event.target.value)} maxLength={48} required /></label>
-            <label><span>Email <small>Optional</small></span><input type="email" value={profileEmail} onChange={(event) => setProfileEmail(event.target.value)} placeholder="you@example.com" /></label>
-            <button type="submit" className="secondary-button" disabled={profileBusy}>{profileBusy ? 'Saving…' : 'Save profile'}</button>
-            {profileFeedback && <span className={`settings-feedback${profileFeedback.ok ? ' is-success' : ' is-error'}`} role="status">{profileFeedback.text}</span>}
-          </form>
-          <form className="settings-password-form" onSubmit={changePassword}>
-            <label><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required /></label>
-            <label><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" minLength={4} required /></label>
-            <label><span>Confirm new password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={4} required /></label>
-            <button type="submit" className="secondary-button" disabled={passwordBusy}>{passwordBusy ? 'Updating…' : 'Update password'}</button>
-            {passwordFeedback && <span className={`settings-feedback${passwordFeedback.ok ? ' is-success' : ' is-error'}`} role="status">{passwordFeedback.text}</span>}
-          </form>
+        <div className={`settings-profile-block${profileEditing ? ' is-editing' : ''}`}>
+          <div className="profile-summary">
+            <span className="profile-avatar" aria-hidden="true">{(userName || profileName || 'P').trim().charAt(0).toUpperCase()}</span>
+            <span className="profile-summary-copy"><strong>{userName || profileName || 'Personal'}</strong><small>{email || profileEmail || 'Personal account'}</small></span>
+            <span className="profile-account-label">Personal account</span>
+            {profileEditing && <button type="button" className="secondary-button profile-cancel-toggle" onClick={() => { setProfileName(userName || 'Personal'); setProfileEmail(email || ''); setCurrentPassword(''); setNewPassword(''); setConfirmPassword(''); setProfileFeedback(null); setPasswordFeedback(null); setProfileEditing(false) }}>Cancel</button>}
+            <button type="button" className="secondary-button profile-edit-toggle" aria-expanded={profileEditing} onClick={() => { setProfileEditing((open) => !open); setProfileFeedback(null); setPasswordFeedback(null) }}>{profileEditing ? 'Done' : 'Edit profile'}</button>
+          </div>
+          <div className={`settings-profile-editor${profileEditing ? ' is-open' : ''}`} aria-hidden={!profileEditing}>
+            <div className="settings-profile-editor-inner">
+              <form className="settings-profile-form" onSubmit={saveProfile}>
+                <label><span>Name</span><input value={profileName} onChange={(event) => setProfileName(event.target.value)} maxLength={48} required tabIndex={profileEditing ? 0 : -1} /></label>
+                <label><span>Email <small>Optional</small></span><input type="email" value={profileEmail} onChange={(event) => setProfileEmail(event.target.value)} placeholder="you@example.com" tabIndex={profileEditing ? 0 : -1} /></label>
+                <button type="submit" className="secondary-button" disabled={profileBusy} tabIndex={profileEditing ? 0 : -1}>{profileBusy ? 'Saving…' : 'Save profile'}</button>
+                {profileFeedback && <span className={`settings-feedback${profileFeedback.ok ? ' is-success' : ' is-error'}`} role="status">{profileFeedback.text}</span>}
+              </form>
+              <form className="settings-password-form" onSubmit={changePassword}>
+                <label><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required tabIndex={profileEditing ? 0 : -1} /></label>
+                <label><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" minLength={4} required tabIndex={profileEditing ? 0 : -1} /></label>
+                <label><span>Confirm new password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={4} required tabIndex={profileEditing ? 0 : -1} /></label>
+                <button type="submit" className="secondary-button" disabled={passwordBusy} tabIndex={profileEditing ? 0 : -1}>{passwordBusy ? 'Updating…' : 'Update password'}</button>
+                {passwordFeedback && <span className={`settings-feedback${passwordFeedback.ok ? ' is-success' : ' is-error'}`} role="status">{passwordFeedback.text}</span>}
+              </form>
+            </div>
+          </div>
         </div>
         <div className="settings-row"><div><strong>Theme</strong><span>Choose your preferred appearance</span></div>
           <div className="segmented"><button className={theme === 'dark' ? 'active' : ''} onClick={() => setTheme('dark')}><Moon size={16} />Dark</button><button className={theme === 'light' ? 'active' : ''} onClick={() => setTheme('light')}><Sun size={16} />Light</button></div>
@@ -1898,6 +1914,10 @@ export default function App() {
     if (userId) localStorage.setItem(`xpensivee:${userId}:accent`, accent)
   }, [accent, userId])
   useEffect(() => { if (userId) localStorage.setItem(`xpensivee:${userId}:currency`, currency) }, [currency, userId])
+  const navigate = useCallback((nextView) => {
+    setFabHidden(false)
+    setView(nextView)
+  }, [])
   const activateAccount = useCallback((account) => {
     const nextId = String(account.userId || '')
     setUserId(nextId)
@@ -1906,12 +1926,12 @@ export default function App() {
     setTheme(localStorage.getItem(`xpensivee:${nextId}:theme`) || localStorage.getItem('xpensivee-theme') || 'dark')
     setAccent(readStoredAccent(nextId))
     setCurrency(localStorage.getItem(`xpensivee:${nextId}:currency`) || localStorage.getItem('xpensivee-currency') || 'INR')
-    setView('dashboard')
+    navigate('dashboard')
     setModal(null)
     dataCache.clear()
     revision.invalidate()
     setAuthenticated(true)
-  }, [dataCache, revision])
+  }, [dataCache, navigate, revision])
   useEffect(() => {
     let timer
     api('/api/auth').then((response) => response.json()).then((data) => {
@@ -1954,7 +1974,6 @@ export default function App() {
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => { window.removeEventListener('scroll', onScroll); if (frame) window.cancelAnimationFrame(frame) }
   }, [])
-
   async function confirmDelete(item) {
     if (!window.confirm(`Delete "${item.title}"?`)) return
     try {
@@ -2021,8 +2040,8 @@ export default function App() {
         <span className="glow-orb orb-slate" />
         <span className="glow-orb orb-indigo" />
       </div>
-      <TopNavPill view={view} onNavigate={setView} userName={userName} />
-      <button type="button" className="mobile-account-button" onClick={() => setView('settings')} aria-label={`Account settings${userName ? ` for ${userName}` : ''}`}>
+      <TopNavPill view={view} onNavigate={navigate} userName={userName} />
+      <button type="button" className="mobile-account-button" onClick={() => navigate('settings')} aria-label={`Account settings${userName ? ` for ${userName}` : ''}`}>
         {userName ? userName.trim().charAt(0).toUpperCase() : <UserRound size={19} />}
       </button>
       <main className={`main-content${fabHovered ? ' has-fab-depth' : ''}`}>
@@ -2034,8 +2053,8 @@ export default function App() {
           {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} accent={accent} setAccent={setAccent} userName={userName} email={profileEmail} onProfileSaved={(profile) => { setUserName(profile.userName); setProfileEmail(profile.email); localStorage.setItem('xpensivee-user-name', profile.userName) }} onLogout={logout} />}
         </div>
       </main>
-      <button type="button" className={`desktop-add-fab${showSplash ? '' : ' is-ready'}${fabHidden ? ' is-hidden' : ''}`} onClick={() => setModal({})} onPointerEnter={() => setFabHovered(true)} onPointerLeave={() => setFabHovered(false)} onFocus={() => setFabHovered(true)} onBlur={() => setFabHovered(false)} aria-label="Add transaction"><Plus size={20} strokeWidth={2.8} /><span aria-hidden="true"><i>A</i><i>d</i><i>d</i></span></button>
-      <MobileDock view={view} onNavigate={setView} onAdd={() => setModal({})} onHoldAdd={() => setModal({ autoStartVoice: true })} />
+      {view === 'dashboard' && <button type="button" className={`desktop-add-fab${showSplash ? '' : ' is-ready'}${fabHidden ? ' is-hidden' : ''}`} onClick={() => setModal({})} onPointerEnter={() => setFabHovered(true)} onPointerLeave={() => setFabHovered(false)} onFocus={() => setFabHovered(true)} onBlur={() => setFabHovered(false)} aria-label="Add transaction"><Plus size={20} strokeWidth={2.8} /><span aria-hidden="true"><i>A</i><i>d</i><i>d</i></span></button>}
+      <MobileDock view={view} onNavigate={navigate} onAdd={() => setModal({})} onHoldAdd={() => setModal({ autoStartVoice: true })} />
       {modal && <AddModal item={modal._id ? modal : null} autoStartVoice={Boolean(modal.autoStartVoice)} onClose={() => setModal(null)} onSaved={saved} />}
       {toast && <div className={`toast glass-surface ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}>{toast.message}</div>}
     </div>

@@ -27,11 +27,18 @@ export default async function handler(req, res) {
     const categoryRowsSource = req.query.categoryPeriod === 'all'
       ? await collection.find({ ...owner, type: 'expense', transactionDate: { $gte: new Date('2000-01-01T00:00:00.000Z') } }).sort({ transactionDate: 1 }).toArray()
       : rows.filter((row) => row.type === 'expense')
+    const yearStart = indiaStartUtc(india.year, 1)
+    const yearEnd = nextMonthUtc(india.year, india.month)
+    const yearExpense = await collection.aggregate([
+      { $match: { ...owner, type: 'expense', transactionDate: { $gte: yearStart, $lt: yearEnd } } },
+      { $group: { _id: null, amountPaise: { $sum: '$amountPaise' } } },
+    ]).toArray()
     const byDay = {}
     const byMonth = {}
     const byCategory = {}
     const categoryByMonth = {}
     const byNecessity = { essential: 0, useful: 0, avoidable: 0 }
+    const byNecessityAll = { essential: 0, useful: 0, avoidable: 0 }
     for (const row of rows) {
       const date = new Date(row.transactionDate)
       const indiaDate = indiaNowParts(date)
@@ -47,6 +54,8 @@ export default async function handler(req, res) {
       }
     }
     for (const row of categoryRowsSource) {
+      const necessity = ['essential', 'useful', 'avoidable'].includes(row.necessity) ? row.necessity : 'useful'
+      byNecessityAll[necessity] += row.amountPaise
       const date = indiaNowParts(new Date(row.transactionDate))
       const month = `${date.year}-${String(date.month).padStart(2, '0')}`
       byCategory[row.category] = (byCategory[row.category] || 0) + row.amountPaise
@@ -72,6 +81,10 @@ export default async function handler(req, res) {
       availableMonths: Object.keys(categoryByMonth).sort().reverse(),
       largestExpense,
       necessity: Object.entries(byNecessity).map(([necessity, amountPaise]) => ({ necessity, amountPaise })),
+      necessityAll: Object.entries(byNecessityAll).map(([necessity, amountPaise]) => ({ necessity, amountPaise })),
+      yearTotalPaise: yearExpense[0]?.amountPaise || 0,
+      yearElapsedDays: Math.round((indiaStartUtc(india.year, india.month, india.day + 1) - yearStart) / 86_400_000),
+      yearElapsedMonths: india.month,
     })
   } catch (error) {
     console.error(error)

@@ -64,7 +64,18 @@ export default async function handler(req, res) {
         collection.find(query).sort({ transactionDate: -1, createdAt: -1 }).skip((pageNumber - 1) * pageSize).limit(pageSize).toArray(),
         collection.countDocuments(query),
       ])
-      return res.status(200).json({ items, total, page: pageNumber, pageSize })
+      const monthKeys = [...new Set(items.map((item) => new Date(item.transactionDate).toISOString().slice(0, 7)))].sort()
+      let monthTotals = []
+      if (monthKeys.length) {
+        const firstMonth = new Date(`${monthKeys[0]}-01T00:00:00.000Z`)
+        const afterLastMonth = new Date(`${monthKeys[monthKeys.length - 1]}-01T00:00:00.000Z`)
+        afterLastMonth.setUTCMonth(afterLastMonth.getUTCMonth() + 1)
+        monthTotals = await collection.aggregate([
+          { $match: { ownerId: req.userId, type: 'expense', isSettled: { $ne: true }, transactionDate: { $gte: firstMonth, $lt: afterLastMonth } } },
+          { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$transactionDate', timezone: 'Asia/Kolkata' } }, amountPaise: { $sum: '$amountPaise' } } },
+        ]).toArray()
+      }
+      return res.status(200).json({ items, total, page: pageNumber, pageSize, monthTotals: Object.fromEntries(monthTotals.map((row) => [row._id, row.amountPaise])) })
     }
 
     if (req.method === 'POST' || req.method === 'PUT') {
