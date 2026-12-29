@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   BarChart3, Calendar, Check, ChevronLeft, ChevronRight, Download, ImagePlus, LayoutDashboard,
-  Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, WalletCards,
+  Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, Users, WalletCards,
   X, Pencil, Sparkles, LogOut,
 } from 'lucide-react'
 import {
@@ -15,16 +15,19 @@ import {
 import { createHoldToTalkController, isAudioCaptureSupported } from './holdToTalk.js'
 import { createTransactionRevision } from './transactionRevision.js'
 import { createDataCache } from './dataCache.js'
+import OwesView from './OwesView.jsx'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
 const colors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--brand-strong)', 'var(--muted)']
 const navItems = [
   { id: 'dashboard', label: 'Overview', mobileLabel: 'Home', icon: LayoutDashboard },
   { id: 'transactions', label: 'Transactions', mobileLabel: 'Entries', icon: ReceiptText },
+  { id: 'owes', label: 'Owes', mobileLabel: 'Owes', icon: Users, desktopOnly: true },
   { id: 'analytics', label: 'Analytics', mobileLabel: 'Insights', icon: BarChart3 },
   { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: SettingsIcon },
 ]
-const mobileSlotMap = { dashboard: 0, transactions: 1, analytics: 3, settings: 4 }
+const mobileNavItems = navItems.filter((item) => !item.desktopOnly)
+const mobileSlotMap = { dashboard: 0, transactions: 1, owes: 1, analytics: 3, settings: 4 }
 
 function usePrefersReducedMotion() {
   const [reduced, setReduced] = useState(() =>
@@ -367,7 +370,7 @@ function Dashboard({ currency, userName, onEdit, onDelete, onAdd, revision, data
   )
 }
 
-function Transactions({ currency, onEdit, onDelete, revision, dataCache }) {
+function Transactions({ currency, onEdit, onDelete, onOpenOwes, revision, dataCache }) {
   const [pageState, setPageState] = useState(() => ({ page: 1, revision: revision.getSnapshot() }))
   const [filters, setFilters] = useState({ search: '', type: '', category: '', from: '', to: '' })
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
@@ -411,7 +414,13 @@ function Transactions({ currency, onEdit, onDelete, revision, dataCache }) {
   }
   return (
     <div className="page-stack">
-      <header className="page-header reveal" style={{ '--stagger': '0ms' }}><div><p>Money log</p><h1>Transactions</h1></div></header>
+      <header className="page-header reveal" style={{ '--stagger': '0ms' }}>
+        <div><p>Money log</p><h1>Transactions</h1></div>
+        <div className="mobile-ledger-switch" role="tablist" aria-label="Switch between transactions and owes">
+          <button type="button" className="active" role="tab" aria-selected="true">Entries</button>
+          <button type="button" role="tab" aria-selected="false" onClick={onOpenOwes}>Owes</button>
+        </div>
+      </header>
       <section className="filter-bar reveal" style={{ '--stagger': '45ms' }}>
         <label className="search-box"><Search size={17} /><input value={filters.search} onChange={(event) => updateFilter('search', event.target.value)} placeholder="Search transactions" /></label>
         <select value={filters.type} onChange={(event) => updateFilter('type', event.target.value)}><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
@@ -1206,11 +1215,11 @@ function MobileDock({ view, onNavigate, onAdd }) {
           style={{ transform: `translateX(${slot * 100}%)` }}
           aria-hidden="true"
         />
-        {navItems.slice(0, 2).map(({ id, mobileLabel, icon: Icon }) => (
+        {mobileNavItems.slice(0, 2).map(({ id, mobileLabel, icon: Icon }) => (
           <button
             key={id}
             type="button"
-            className={view === id ? 'active' : ''}
+            className={view === id || (id === 'transactions' && view === 'owes') ? 'active' : ''}
             aria-current={view === id ? 'page' : undefined}
             onClick={() => onNavigate(id)}
           >
@@ -1221,7 +1230,7 @@ function MobileDock({ view, onNavigate, onAdd }) {
         <button type="button" className="dock-add" onClick={onAdd} aria-label="Add transaction">
           <Plus size={24} strokeWidth={2.5} />
         </button>
-        {navItems.slice(2).map(({ id, mobileLabel, icon: Icon }) => (
+        {mobileNavItems.slice(2).map(({ id, mobileLabel, icon: Icon }) => (
           <button
             key={id}
             type="button"
@@ -1329,7 +1338,8 @@ export default function App() {
       <main className="main-content">
         <div key={view} className="page-transition">
           {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
-          {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+          {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onOpenOwes={() => setView('owes')} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+          {view === 'owes' && <OwesView api={api} currency={currency} dataCache={dataCache} revision={revision} InlineMicButton={InlineMicButton} DatePillInput={DatePillInput} onNotify={setToast} />}
           {view === 'analytics' && <Analytics currency={currency} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} />}
           {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} onLogout={logout} />}
         </div>

@@ -1905,3 +1905,261 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
     animation: none !important;
   }
 }
+
+/* ============================================================================
+   People & IOUs ("Owes") Tracker
+   ============================================================================ */
+
+.mobile-ledger-switch {
+  display: none;
+}
+@media (max-width: 767px) {
+  .mobile-ledger-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--panel-2);
+  }
+  .mobile-ledger-switch button {
+    min-height: 32px;
+    padding: 0 13px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .mobile-ledger-switch button.active {
+    color: var(--brand-strong);
+    background: var(--brand-soft);
+  }
+}
+
+.owes-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.owes-action-btn {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+.owes-summary-grid {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.owed-positive { color: #34d399; }
+.owed-negative { color: #fb7185; }
+.owed-settled { color: var(--muted); }
+:root[data-theme="light"] .owed-positive { color: #059669; }
+:root[data-theme="light"] .owed-negative { color: #e11d48; }
+
+.person-row {
+  display: grid;
+  width: 100%;
+  min-height: 68px;
+  grid-template-columns: 42px minmax(0, 1fr) auto 18px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  transition: background 150ms ease, transform 130ms ease;
+}
+.person-row:last-child { border-bottom: 0; }
+.person-row:hover { background: color-mix(in srgb, var(--panel-2) 72%, transparent); }
+.person-row:active { transform: scale(.99); }
+
+.person-avatar {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--brand) 24%, var(--border));
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  font-size: 15px;
+  font-weight: 760;
+}
+.person-avatar.mini {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.person-avatar.lg {
+  width: 50px;
+  height: 50px;
+  border-radius: 17px;
+  font-size: 20px;
+}
+.person-net {
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.person-chevron {
+  color: var(--muted);
+  opacity: .7;
+}
+
+.owes-detail-header {
+  align-items: flex-end;
+}
+.owes-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 6px -8px;
+  padding: 0 8px;
+}
+.owes-person-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.owes-inline-edit,
+.owes-inline-merge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.owes-inline-edit input,
+.owes-inline-merge select {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+}
+.owes-inline-merge { color: var(--muted); }
+.owe-entry-row {
+  grid-template-columns: 28px minmax(0, 1fr) auto 36px 36px;
+}
+.owe-entry-row.is-settled {
+  opacity: .56;
+}
+
+/* Smart Person Picker */
+.form-field-block {
+  display: grid;
+  gap: 6px;
+}
+.form-field-block > span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 680;
+}
+.person-picker {
+  position: relative;
+}
+.person-picker-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--muted);
+}
+.person-picker-input:focus-within {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 15%, transparent);
+}
+.person-picker-input input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 !important;
+  border: 0 !important;
+  outline: 0;
+  background: transparent !important;
+  color: var(--text);
+  box-shadow: none !important;
+}
+.person-matched-tag {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.person-picker-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 30;
+  display: grid;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 14px;
+}
+.person-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+.person-picker-option:hover,
+.person-picker-option.active {
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+.person-picker-option strong {
+  margin-right: auto;
+  font-weight: 620;
+}
+.person-picker-option.add-new {
+  color: var(--brand-strong);
+  font-weight: 660;
+}
+.person-picker-empty {
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+@media (max-width: 560px) {
+  .person-row {
+    grid-template-columns: 36px minmax(0, 1fr) auto 14px;
+    gap: 9px;
+    padding: 10px 12px;
+  }
+  .person-avatar { width: 34px; height: 34px; border-radius: 12px; font-size: 13px; }
+  .person-net { font-size: 12px; }
+  .owes-action-btn { min-height: 36px; padding: 0 11px; font-size: 12px; }
+  .owes-summary-grid strong { font-size: 13px; }
+}
