@@ -1070,7 +1070,7 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, u
         console.info('[OTA] Parsed release notes manifest JSON', remote)
       }
       const remoteVersion = String(remote.version || '').trim()
-      const bundleUrl = String(remote.bundleUrl || remote.distUrl || '').trim()
+      const bundleUrl = String(remote.url || remote.bundleUrl || remote.distUrl || '').trim()
       console.info('[OTA] Resolved update manifest', { remoteVersion, bundleUrl, installedVersion })
       if (!remoteVersion || !bundleUrl) throw new Error('Update manifest is missing version or bundle URL.')
       if (compareBundleVersions(remoteVersion, installedVersion) <= 0) {

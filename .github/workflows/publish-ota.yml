@@ -32,14 +32,50 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
+          test -f dist/index.html
           cd dist
           zip -qr ../dist.zip .
           cd ..
-          node --input-type=module -e 'import fs from "node:fs"; const repo = process.env.GITHUB_REPOSITORY; const version = `1.0.${process.env.BUILD_NUMBER}`; const bundleUrl = `https://github.com/${repo}/releases/download/latest-ota/dist.zip`; fs.writeFileSync("version.json", JSON.stringify({ version, commit: process.env.GITHUB_SHA, bundleUrl }, null, 2) + "\n")'
+          unzip -Z1 dist.zip > dist-entries.txt
+          grep -Fxq 'index.html' dist-entries.txt
+          if grep -q '^dist/' dist-entries.txt; then echo 'dist.zip contains a nested dist/ directory' >&2; exit 1; fi
+          node --input-type=module -e 'import fs from "node:fs"; const repo = process.env.GITHUB_REPOSITORY; const version = `1.0.${process.env.BUILD_NUMBER}`; const url = `https://raw.githubusercontent.com/${repo}/ota-assets/dist.zip?v=${version}`; fs.writeFileSync("version.json", JSON.stringify({ version, commit: process.env.GITHUB_SHA, url }, null, 2) + "\n")'
+      - name: Publish direct OTA files to the ota-assets branch
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          path: ota-assets-publish
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push direct ZIP and manifest URLs
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          cd ota-assets-publish
+          git switch --orphan ota-assets
+          git clean -fdx
+          cp "$GITHUB_WORKSPACE/dist.zip" .
+          cp "$GITHUB_WORKSPACE/version.json" .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist.zip version.json
+          git commit -m "Publish OTA bundle 1.0.${BUILD_NUMBER}"
+          git push --force origin ota-assets
+          cd "$GITHUB_WORKSPACE"
+          zip_status=''
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            zip_status="$(curl -sS -o /dev/null -w '%{http_code} %{num_redirects}' "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/ota-assets/dist.zip?v=1.0.${BUILD_NUMBER}")"
+            if [ "$zip_status" = '200 0' ]; then break; fi
+            sleep 2
+          done
+          if [ "$zip_status" != '200 0' ]; then echo "OTA ZIP URL did not return direct HTTP 200 (status/redirects: $zip_status)" >&2; exit 1; fi
+          curl -fsS "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/ota-assets/dist.zip?v=1.0.${BUILD_NUMBER}" -o downloaded-dist.zip
+          cmp -s dist.zip downloaded-dist.zip
       - name: Create or update latest OTA release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view latest-ota >/dev/null 2>&1 || gh release create latest-ota --title "Latest Android OTA" --notes-file version.json
-          gh release edit latest-ota --notes-file version.json
+          gh release edit latest-ota --notes-file version.json --draft=false
           gh release upload latest-ota dist.zip version.json --clobber
+          test "$(gh release view latest-ota --json isDraft --jq .isDraft)" = false
