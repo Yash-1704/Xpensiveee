@@ -10,9 +10,9 @@ import {
 } from 'recharts'
 import {
   applyExtraction, createExtractionGate, createReviewDraft, requestExtraction,
-  saveReviewBatch, validateReviewDraft,
+  requestTranscription, saveReviewBatch, validateReviewDraft,
 } from './transactionExtraction.js'
-import { createHoldToTalkController } from './holdToTalk.js'
+import { createHoldToTalkController, isAudioCaptureSupported } from './holdToTalk.js'
 import { createTransactionRevision } from './transactionRevision.js'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
@@ -376,15 +376,30 @@ function Settings({ currency, setCurrency, theme, setTheme, onLogout }) {
   )
 }
 
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = String(reader.result || '')
+      const comma = result.indexOf(',')
+      resolve(comma >= 0 ? result.slice(comma + 1) : result)
+    }
+    reader.onerror = () => reject(new Error('Could not read the audio recording.'))
+    reader.readAsDataURL(blob)
+  })
+}
+
 function AddModal({ item, onClose, onSaved }) {
   const [mode, setMode] = useState(item ? 'manual' : 'manual')
   const [closing, setClosing] = useState(false)
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
-  const voiceSupported = Boolean(Recognition)
+  const voiceSupported = isAudioCaptureSupported()
   const [listening, setListening] = useState(false)
+  const [voiceStage, setVoiceStage] = useState('idle')
+  const [audioLevel, setAudioLevel] = useState(0)
   const [text, setText] = useState('')
   const [sourceTranscript, setSourceTranscript] = useState('')
-  const [pendingTranscript, setPendingTranscript] = useState('')
+  const [confidenceWarning, setConfidenceWarning] = useState('')
+  const [pendingAudio, setPendingAudio] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const extractionGate = useMemo(() => createExtractionGate(), [])
@@ -410,14 +425,22 @@ function AddModal({ item, onClose, onSaved }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [requestClose])
   const [voiceController] = useState(() => createHoldToTalkController({
-    Recognition,
-    onTranscript: setText,
     onRecording: (active) => {
       setListening(active)
-      if (active) setPendingTranscript('')
+      if (active) {
+        setPendingAudio(null)
+        setVoiceStage('listening')
+      }
     },
-    onError: setError,
-    onComplete: setPendingTranscript,
+    onLevel: setAudioLevel,
+    onError: (message) => {
+      setError(message)
+      if (message) setVoiceStage('idle')
+    },
+    onComplete: (capture) => {
+      setVoiceStage('transcribing')
+      setPendingAudio(capture)
+    },
   }))
   const [preview, setPreview] = useState(item ? {
     amount: (item.amountPaise / 100).toFixed(2),
@@ -479,19 +502,19 @@ function AddModal({ item, onClose, onSaved }) {
     voiceController.release()
   }
 
-  const extractText = useCallback(async (value) => {
+  const extractText = useCallback(async (value, options = {}) => {
     if (!extractionGate.begin()) return
     const description = String(value || '').trim()
     if (!description) { extractionGate.finish(); setError('Describe the transaction first'); return }
-    setLoading(true); setError('')
+    setLoading(true); setError(''); setVoiceStage('extracting')
     try {
-      const extracted = await requestExtraction(description, (path, options) => api(path, {
-        ...options,
+      const extracted = await requestExtraction(description, (path, reqOptions) => api(path, {
+        ...reqOptions,
         signal: AbortSignal.timeout(15000),
       }))
       setSourceTranscript(description)
-      if (extracted.length > 1) {
-        setDrafts(extracted.map(createReviewDraft))
+      if (options.forceReview || extracted.length > 1) {
+        setDrafts(extracted.map((entry) => createReviewDraft(entry, { lowConfidence: options.lowConfidence })))
         setMode('review')
       } else {
         const transaction = extracted[0]
@@ -519,20 +542,59 @@ function AddModal({ item, onClose, onSaved }) {
     } finally {
       extractionGate.finish()
       setLoading(false)
+      setVoiceStage('idle')
     }
   }, [extractionGate])
 
+  const processAudio = useCallback(async (capture) => {
+    if (!capture?.blob) return
+    setLoading(true)
+    setError('')
+    setConfidenceWarning('')
+    setVoiceStage('transcribing')
+    try {
+      const audioBase64 = await blobToBase64(capture.blob)
+      const result = await requestTranscription(audioBase64, capture.mimeType, (path, options) => api(path, {
+        ...options,
+        signal: AbortSignal.timeout(22000),
+      }))
+      setText(result.transcript)
+      setSourceTranscript(result.transcript)
+      setConfidenceWarning(result.lowConfidence ? (result.confidenceReason || 'Please double-check the transcript and amounts before saving.') : '')
+      setLoading(false)
+      await extractText(result.transcript, { forceReview: true, lowConfidence: result.lowConfidence })
+    } catch (err) {
+      const message = err.name === 'TimeoutError' || err.name === 'AbortError'
+        ? 'Transcription took too long. Check your connection and try again.'
+        : err.message === 'AUTH_REQUIRED'
+          ? 'Please sign in again.'
+          : err.message === 'Failed to fetch' || err instanceof TypeError
+            ? 'Could not reach the transcription service. Check your connection and try again.'
+            : err.message || 'Could not transcribe this recording. Try again.'
+      setError(message)
+      setLoading(false)
+      setVoiceStage('idle')
+    }
+  }, [extractText])
+
   useEffect(() => {
-    if (!pendingTranscript) return
-    const timer = window.setTimeout(() => { void extractText(pendingTranscript) }, 0)
+    if (!pendingAudio) return
+    const timer = window.setTimeout(() => { void processAudio(pendingAudio) }, 0)
     return () => window.clearTimeout(timer)
-  }, [pendingTranscript, extractText])
+  }, [pendingAudio, processAudio])
 
   function updateDraft(id, key, value) {
     setDrafts((current) => current.map((draft) => {
       if (draft.id !== id) return draft
-      const updated = { ...draft, [key]: value, saveError: '' }
-      return { ...updated, needsReview: Boolean(validateReviewDraft(updated)) }
+      const clearedReasons = (draft.reviewReasons || []).filter((reason) => {
+        if (key === 'amount' && (reason === 'amount' || reason === 'transcript')) return false
+        if (key === 'type' && reason === 'type') return false
+        if (key === 'title' && reason === 'title') return false
+        if (key === 'transactionDate' && reason === 'date') return false
+        return true
+      })
+      const updated = { ...draft, [key]: value, saveError: '', reviewReasons: clearedReasons }
+      return { ...updated, needsReview: Boolean(validateReviewDraft(updated)) || clearedReasons.length > 0 }
     }))
   }
 
@@ -595,26 +657,47 @@ function AddModal({ item, onClose, onSaved }) {
         {error && <div className="error-text" role="alert" aria-live="polite">{error}</div>}
         {mode === 'voice' && (
           <div className="voice-entry">
-            <button
-              className={`voice-button ${listening ? 'listening' : ''}`}
-              onPointerDown={pressMicrophone}
-              onPointerUp={releaseMicrophone}
-              onPointerCancel={cancelMicrophone}
-              onLostPointerCapture={cancelMicrophone}
-              onKeyDown={handleMicrophoneKeyDown}
-              onKeyUp={handleMicrophoneKeyUp}
-              onBlur={() => releaseMicrophone()}
-              onContextMenu={(event) => event.preventDefault()}
-              aria-label={listening ? 'Recording. Release to process transaction' : 'Hold to speak a transaction'}
-              aria-pressed={listening}
-              disabled={!voiceSupported}
-            ><Mic size={28} /></button>
-            <strong>{loading ? 'Processing transaction…' : listening ? 'Listening — release to process' : voiceSupported ? 'Hold to speak' : 'Voice unavailable'}</strong>
-            {!voiceSupported && <span>Use the Text AI option instead.</span>}
-            {text && <>
+            <div className={`voice-ring${listening ? ' listening' : ''}`} style={{ '--audio-level': audioLevel.toFixed(3) }}>
+              <button
+                className={`voice-button ${listening ? 'listening' : ''}`}
+                onPointerDown={pressMicrophone}
+                onPointerUp={releaseMicrophone}
+                onPointerCancel={cancelMicrophone}
+                onLostPointerCapture={cancelMicrophone}
+                onKeyDown={handleMicrophoneKeyDown}
+                onKeyUp={handleMicrophoneKeyUp}
+                onBlur={() => releaseMicrophone()}
+                onContextMenu={(event) => event.preventDefault()}
+                aria-label={listening ? 'Recording. Release to process transaction' : 'Hold to speak a transaction'}
+                aria-pressed={listening}
+                disabled={!voiceSupported || loading}
+              ><Mic size={28} /></button>
+            </div>
+            <div className={`voice-waveform${listening ? ' active' : ''}`} aria-hidden="true">
+              {[0.55, 0.85, 1, 0.8, 0.5].map((weight, index) => (
+                <span key={index} style={{ transform: `scaleY(${listening ? Math.max(0.22, Math.min(1, audioLevel * weight * 1.4 + 0.18)) : 0.22})` }} />
+              ))}
+            </div>
+            <strong>
+              {voiceStage === 'transcribing'
+                ? 'Processing audio…'
+                : voiceStage === 'extracting'
+                  ? 'Extracting transaction…'
+                  : listening
+                    ? 'Listening… release to process'
+                    : voiceSupported
+                      ? 'Hold to speak'
+                      : 'Voice unavailable'}
+            </strong>
+            <span className="voice-hint">
+              {voiceSupported
+                ? 'Silent capture · Indian English & Hinglish supported'
+                : 'Use the Text AI option instead.'}
+            </span>
+            {text && !loading && <>
               <p className="transcript">“{text}”</p>
-              <button className="secondary-button" onClick={() => extractText(text)} disabled={loading} aria-busy={loading}>
-                <Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Extract transaction'}
+              <button className="secondary-button" onClick={() => extractText(text, { forceReview: true })} disabled={loading} aria-busy={loading}>
+                <Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Review extracted transaction'}
               </button>
             </>}
           </div>
@@ -631,10 +714,11 @@ function AddModal({ item, onClose, onSaved }) {
               <div><h3>Detected {drafts.length} transaction{drafts.length === 1 ? '' : 's'}</h3><p>Review each entry before saving.</p></div>
               <strong>Total expenses <span>{formatMoney(drafts.reduce((sum, draft) => draft.type === 'expense' && Number.isFinite(Number(draft.amount)) && Number(draft.amount) > 0 ? sum + Number(draft.amount) * 100 : sum, 0))}</span></strong>
             </header>
+            {confidenceWarning && <div className="confidence-banner" role="alert">{confidenceWarning}</div>}
             {sourceTranscript && <details className="source-transcript" open><summary>Transcript</summary><p>{sourceTranscript}</p></details>}
             <div className="voice-review-list">
               {drafts.map((draft, index) => (
-                <article className={`voice-review-item ${draft.saved ? 'saved' : ''}`} key={draft.id}>
+                <article className={`voice-review-item ${draft.saved ? 'saved' : ''} ${draft.needsReview && !draft.saved ? 'needs-review' : ''}`} key={draft.id}>
                   <div className="voice-review-item-head">
                     <strong>Transaction {index + 1}</strong>
                     {draft.saved ? <span className="review-saved">Saved</span> : <>
@@ -643,10 +727,10 @@ function AddModal({ item, onClose, onSaved }) {
                     </>}
                   </div>
                   <div className="voice-review-grid">
-                    <label><span>Description</span><input value={draft.title} onChange={(event) => updateDraft(draft.id, 'title', event.target.value)} placeholder="Transaction title" disabled={draft.saved || batchSaving} /></label>
-                    <label><span>Amount (₹)</span><input inputMode="decimal" value={draft.amount} onChange={(event) => updateDraft(draft.id, 'amount', event.target.value)} placeholder="0.00" disabled={draft.saved || batchSaving} /></label>
-                    <label><span>Type</span><select value={draft.type} onChange={(event) => updateDraft(draft.id, 'type', event.target.value)} disabled={draft.saved || batchSaving}><option value="">Choose type</option><option value="expense">Expense</option><option value="income">Income</option></select></label>
-                    <label><span>Date</span><input type="date" value={draft.transactionDate} onChange={(event) => updateDraft(draft.id, 'transactionDate', event.target.value)} disabled={draft.saved || batchSaving} /></label>
+                    <label className={!draft.title.trim() || draft.reviewReasons?.includes('title') ? 'field-uncertain' : ''}><span>Description</span><input value={draft.title} onChange={(event) => updateDraft(draft.id, 'title', event.target.value)} placeholder="Transaction title" disabled={draft.saved || batchSaving} /></label>
+                    <label className={!draft.amount || draft.reviewReasons?.includes('amount') || draft.reviewReasons?.includes('transcript') ? 'field-uncertain' : ''}><span>Amount (₹)</span><input inputMode="decimal" value={draft.amount} onChange={(event) => updateDraft(draft.id, 'amount', event.target.value)} placeholder="0.00" disabled={draft.saved || batchSaving} /></label>
+                    <label className={!draft.type || draft.reviewReasons?.includes('type') ? 'field-uncertain' : ''}><span>Type</span><select value={draft.type} onChange={(event) => updateDraft(draft.id, 'type', event.target.value)} disabled={draft.saved || batchSaving}><option value="">Choose type</option><option value="expense">Expense</option><option value="income">Income</option></select></label>
+                    <label className={!draft.transactionDate || draft.reviewReasons?.includes('date') ? 'field-uncertain' : ''}><span>Date</span><input type="date" value={draft.transactionDate} onChange={(event) => updateDraft(draft.id, 'transactionDate', event.target.value)} disabled={draft.saved || batchSaving} /></label>
                     <label><span>Category</span><select value={draft.category} onChange={(event) => updateDraft(draft.id, 'category', event.target.value)} disabled={draft.saved || batchSaving}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
                     <label className="review-description"><span>Notes / payment method</span><input value={draft.description} onChange={(event) => updateDraft(draft.id, 'description', event.target.value)} placeholder="Optional" disabled={draft.saved || batchSaving} /></label>
                   </div>

@@ -22,161 +22,278 @@ export function mergeTranscript(existing, incoming) {
   }
   const remainder = overlap ? right.slice(rightTokens[overlap - 1].end).trim() : right
   if (!remainder) return left
-  const separator = /[\s,.;:!?]$/.test(left) ? ' ' : ' '
-  return `${left}${separator}${remainder}`.replace(/\s+([,.;!?])/g, '$1')
+  return `${left} ${remainder}`.replace(/\s+([,.;!?])/g, '$1')
 }
 
-export function createHoldToTalkController({ Recognition, onTranscript, onRecording, onError, onComplete, schedule = setTimeout, cancelSchedule = clearTimeout }) {
+const PREFERRED_MIME_TYPES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg;codecs=opus',
+]
+
+export function selectRecordingMimeType(MediaRecorderImpl = globalThis.MediaRecorder) {
+  if (!MediaRecorderImpl || typeof MediaRecorderImpl.isTypeSupported !== 'function') return ''
+  for (const candidate of PREFERRED_MIME_TYPES) {
+    try {
+      if (MediaRecorderImpl.isTypeSupported(candidate)) return candidate
+    } catch {}
+  }
+  return ''
+}
+
+export function isAudioCaptureSupported(nav = globalThis.navigator, MediaRecorderImpl = globalThis.MediaRecorder) {
+  return Boolean(nav?.mediaDevices?.getUserMedia && MediaRecorderImpl)
+}
+
+export function createHoldToTalkController({
+  getUserMedia = (constraints) => globalThis.navigator.mediaDevices.getUserMedia(constraints),
+  MediaRecorderImpl = globalThis.MediaRecorder,
+  AudioContextImpl = globalThis.AudioContext || globalThis.webkitAudioContext,
+  onRecording,
+  onLevel,
+  onError,
+  onComplete,
+  now = () => Date.now(),
+  minDurationMs = 250,
+  requestFrame = (cb) => globalThis.requestAnimationFrame?.(cb) ?? setTimeout(cb, 50),
+  cancelFrame = (id) => globalThis.cancelAnimationFrame?.(id) ?? clearTimeout(id),
+} = {}) {
   let held = false
   let disposed = false
-  let recognition = null
-  let restartTimer = null
-  let finalTranscript = ''
-  let interimTranscript = ''
-  let completed = false
-  let failureReported = false
+  let cancelled = false
+  let starting = false
+  let recorder = null
+  let stream = null
+  let audioContext = null
+  let analyser = null
+  let meterFrame = null
+  let chunks = []
+  let startedAt = 0
+  let activeMimeType = ''
 
-  function publishTranscript() {
-    const combined = mergeTranscript(finalTranscript, interimTranscript)
-    onTranscript?.(combined)
-    return combined
+  function stopTracks() {
+    if (!stream) return
+    try {
+      for (const track of stream.getTracks()) track.stop()
+    } catch {}
+    stream = null
   }
 
-  function finish() {
-    if (completed || disposed) return
-    completed = true
-    const transcript = publishTranscript()
+  function stopLevelMeter() {
+    if (meterFrame !== null) {
+      cancelFrame(meterFrame)
+      meterFrame = null
+    }
+    if (audioContext) {
+      try { audioContext.close?.() } catch {}
+      audioContext = null
+    }
+    analyser = null
+    onLevel?.(0)
+  }
+
+  function startLevelMeter(activeStream) {
+    if (!AudioContextImpl || !onLevel) return
+    try {
+      const ctx = new AudioContextImpl()
+      const source = ctx.createMediaStreamSource(activeStream)
+      const node = ctx.createAnalyser()
+      node.fftSize = 256
+      node.smoothingTimeConstant = 0.72
+      source.connect(node)
+      audioContext = ctx
+      analyser = node
+      const data = new Uint8Array(node.frequencyBinCount)
+
+      const tick = () => {
+        if (!analyser || disposed || !held) return
+        analyser.getByteFrequencyData(data)
+        let sum = 0
+        for (let i = 0; i < data.length; i += 1) sum += data[i]
+        const avg = sum / Math.max(1, data.length)
+        const normalized = Math.min(1, avg / 95)
+        onLevel(normalized)
+        meterFrame = requestFrame(tick)
+      }
+      meterFrame = requestFrame(tick)
+    } catch {
+      // Metering is decorative; never block audio capture if AudioContext fails.
+    }
+  }
+
+  function mapMediaError(error) {
+    const name = error?.name || ''
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return 'Microphone access was blocked. Allow microphone permission in your browser settings or type the transaction instead.'
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'No microphone was found on this device. Connect a mic or type the transaction instead.'
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'Your microphone is busy in another app. Close it and try again.'
+    }
+    return 'Microphone could not start. Check permissions or type the transaction instead.'
+  }
+
+  function finalizeRecording() {
+    const recordedChunks = chunks
+    const mimeType = activeMimeType || recorder?.mimeType || 'audio/webm'
+    const elapsed = now() - startedAt
+    chunks = []
+    recorder = null
+    activeMimeType = ''
+    stopLevelMeter()
+    stopTracks()
     onRecording?.(false)
-    if (transcript.trim()) onComplete?.(transcript.trim())
-    else if (!failureReported) onError?.('No speech was recognized. Hold the microphone and try again.')
-  }
 
-  function startRecognition() {
-    if (!held || disposed || recognition || restartTimer !== null) return
-    if (!Recognition) {
-      held = false
-      onRecording?.(false)
-      failureReported = true
-      onError?.('Voice recognition is not supported in this browser. You can type the transaction instead.')
+    if (cancelled || disposed) return
+    if (elapsed < minDurationMs || !recordedChunks.length) {
+      onError?.('Hold the microphone a little longer while speaking.')
       return
     }
+    const BlobImpl = globalThis.Blob
+    const blob = BlobImpl ? new BlobImpl(recordedChunks, { type: mimeType }) : null
+    if (!blob || blob.size === 0) {
+      onError?.('No audio was captured. Hold the microphone and try again.')
+      return
+    }
+    onComplete?.({ blob, mimeType: blob.type || mimeType })
+  }
+
+  function beginRecorder(activeStream) {
+    stream = activeStream
+    if (!held || cancelled || disposed) {
+      stopTracks()
+      onRecording?.(false)
+      return
+    }
+
+    activeMimeType = selectRecordingMimeType(MediaRecorderImpl)
     let instance
     try {
-      instance = new Recognition()
-      instance.lang = 'en-IN'
-      instance.continuous = true
-      instance.interimResults = true
-      recognition = instance
-      instance.onstart = () => {
-        failureReported = false
-        onError?.('')
-        onRecording?.(true)
-      }
-      instance.onresult = (event) => {
-        const startIndex = Math.max(0, Number(event.resultIndex) || 0)
-        const interim = []
-        for (let index = startIndex; index < event.results.length; index += 1) {
-          const result = event.results[index]
-          const value = result?.[0]?.transcript?.trim()
-          if (!value) continue
-          if (result.isFinal) finalTranscript = mergeTranscript(finalTranscript, value)
-          else interim.push(value)
-        }
-        interimTranscript = interim.join(' ')
-        publishTranscript()
-      }
-      instance.onerror = (event) => {
-        const code = event?.error
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          held = false
-          failureReported = true
-          onError?.('Microphone access was blocked. Allow microphone access or type the transaction instead.')
-        } else if (code === 'audio-capture') {
-          held = false
-          failureReported = true
-          onError?.('No microphone was available. Check your device settings and try again.')
-        } else if (code !== 'no-speech' && code !== 'aborted') {
-          failureReported = true
-          onError?.('Voice recognition was interrupted. Release and hold the microphone to try again.')
-        }
-      }
-      instance.onend = () => {
-        if (recognition === instance) recognition = null
-        if (interimTranscript) {
-          finalTranscript = mergeTranscript(finalTranscript, interimTranscript)
-          interimTranscript = ''
-          publishTranscript()
-        }
-        if (held && !disposed && restartTimer === null) {
-          restartTimer = schedule(() => {
-            restartTimer = null
-            startRecognition()
-          }, 120)
-        } else {
-          finish()
-        }
-      }
-      instance.start()
+      instance = activeMimeType
+        ? new MediaRecorderImpl(activeStream, { mimeType: activeMimeType })
+        : new MediaRecorderImpl(activeStream)
     } catch {
-      if (recognition === instance) recognition = null
+      stopTracks()
       held = false
       onRecording?.(false)
-      failureReported = true
-      onError?.('Microphone could not start. Allow microphone access or type the transaction instead.')
+      onError?.('This browser could not start audio recording. Try Text AI instead.')
+      return
+    }
+
+    recorder = instance
+    chunks = []
+    startedAt = now()
+    instance.ondataavailable = (event) => {
+      if (event?.data && event.data.size > 0) chunks.push(event.data)
+    }
+    instance.onerror = () => {
+      cancelled = true
+      held = false
+      stopLevelMeter()
+      stopTracks()
+      recorder = null
+      onRecording?.(false)
+      onError?.('Recording was interrupted. Hold the microphone to try again.')
+    }
+    instance.onstop = () => finalizeRecording()
+
+    try {
+      instance.start()
+      onError?.('')
+      onRecording?.(true)
+      startLevelMeter(activeStream)
+    } catch {
+      recorder = null
+      stopTracks()
+      held = false
+      onRecording?.(false)
+      onError?.('Recording could not start. Hold the microphone to try again.')
     }
   }
 
   function press() {
-    if (disposed || held || recognition || restartTimer !== null) return false
+    if (disposed || held || starting || recorder) return false
+    if (!MediaRecorderImpl || typeof getUserMedia !== 'function') {
+      onError?.('Voice recording is not supported in this browser. Use Text AI instead.')
+      return false
+    }
     held = true
-    completed = false
-    failureReported = false
-    finalTranscript = ''
-    interimTranscript = ''
-    onTranscript?.('')
+    cancelled = false
+    starting = true
     onError?.('')
     onRecording?.(true)
-    startRecognition()
+
+    let streamPromise
+    try {
+      streamPromise = getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      })
+    } catch (error) {
+      starting = false
+      held = false
+      onRecording?.(false)
+      onError?.(mapMediaError(error))
+      return false
+    }
+
+    Promise.resolve(streamPromise).then(
+      (activeStream) => {
+        starting = false
+        beginRecorder(activeStream)
+      },
+      (error) => {
+        starting = false
+        held = false
+        onRecording?.(false)
+        if (!cancelled && !disposed) onError?.(mapMediaError(error))
+      },
+    )
     return true
   }
 
   function release() {
-    if (!held && !recognition && restartTimer === null) return false
+    if (!held && !starting && !recorder) return false
     held = false
-    if (restartTimer !== null) {
-      cancelSchedule(restartTimer)
-      restartTimer = null
+    stopLevelMeter()
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop()
+      } catch {
+        finalizeRecording()
+      }
+      return true
     }
-    if (recognition) {
-      try { recognition.stop() } catch { finish() }
-    } else {
-      finish()
+    if (!starting) {
+      stopTracks()
+      onRecording?.(false)
     }
     return true
   }
 
   function cancelRecording(notify = true) {
+    cancelled = true
     held = false
-    if (restartTimer !== null) {
-      cancelSchedule(restartTimer)
-      restartTimer = null
-    }
-    const current = recognition
-    recognition = null
+    stopLevelMeter()
+    const current = recorder
+    recorder = null
+    chunks = []
     if (current) {
-      current.onresult = null
-      current.onend = null
+      current.ondataavailable = null
       current.onerror = null
-      current.onstart = null
-      try { current.abort() } catch {}
+      current.onstop = null
+      if (current.state !== 'inactive') {
+        try { current.stop() } catch {}
+      }
     }
-    finalTranscript = ''
-    interimTranscript = ''
-    completed = true
-    if (notify) {
-      onTranscript?.('')
-      onRecording?.(false)
-    }
+    stopTracks()
+    if (notify) onRecording?.(false)
   }
 
   function cancel() {
@@ -186,7 +303,7 @@ export function createHoldToTalkController({ Recognition, onTranscript, onRecord
 
   function activate() {
     disposed = false
-    completed = false
+    cancelled = false
   }
 
   return { press, release, cancelRecording, cancel, activate }

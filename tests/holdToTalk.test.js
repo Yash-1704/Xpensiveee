@@ -1,133 +1,144 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHoldToTalkController } from '../src/holdToTalk.js'
+import { createHoldToTalkController, selectRecordingMimeType } from '../src/holdToTalk.js'
 
-class FakeRecognition {
-  static instances = []
-  constructor() {
-    this.stopCount = 0
-    this.abortCount = 0
-    FakeRecognition.instances.push(this)
-  }
-  start() { this.started = true; this.onstart?.() }
-  stop() { this.stopCount += 1 }
-  abort() { this.abortCount += 1 }
-  result(value, isFinal = true) {
-    this.onresult?.({ resultIndex: 0, results: [{ 0: { transcript: value }, isFinal }] })
-  }
-  end() { this.onend?.() }
+class FakeTrack {
+  constructor() { this.stopped = false }
+  stop() { this.stopped = true }
 }
 
-function makeHarness() {
-  FakeRecognition.instances = []
-  const timers = []
-  const transcriptEvents = []
+class FakeStream {
+  constructor() { this.tracks = [new FakeTrack()] }
+  getTracks() { return this.tracks }
+}
+
+class FakeMediaRecorder {
+  static instances = []
+  static isTypeSupported(mime) {
+    return mime === 'audio/webm;codecs=opus' || mime === 'audio/webm'
+  }
+  constructor(stream, options = {}) {
+    this.stream = stream
+    this.mimeType = options.mimeType || 'audio/webm'
+    this.state = 'inactive'
+    this.stopCount = 0
+    FakeMediaRecorder.instances.push(this)
+  }
+  start() { this.state = 'recording' }
+  stop() {
+    this.stopCount += 1
+    this.state = 'inactive'
+    this.ondataavailable?.({ data: new Blob([new Uint8Array(1024)], { type: this.mimeType }) })
+    this.onstop?.()
+  }
+}
+
+function makeHarness(overrides = {}) {
+  FakeMediaRecorder.instances = []
+  const stream = new FakeStream()
+  let currentTime = 1000
   const recordingEvents = []
   const errors = []
   const completed = []
   const controller = createHoldToTalkController({
-    Recognition: FakeRecognition,
-    onTranscript: (value) => transcriptEvents.push(value),
+    getUserMedia: async () => stream,
+    MediaRecorderImpl: FakeMediaRecorder,
+    AudioContextImpl: null,
     onRecording: (value) => recordingEvents.push(value),
     onError: (value) => errors.push(value),
-    onComplete: (value) => completed.push(value),
-    schedule: (callback) => { const timer = { callback, cancelled: false }; timers.push(timer); return timer },
-    cancelSchedule: (timer) => { timer.cancelled = true },
+    onComplete: (capture) => completed.push(capture),
+    now: () => currentTime,
+    ...overrides,
   })
   controller.activate()
-  return { controller, timers, transcriptEvents, recordingEvents, errors, completed }
+  return {
+    controller,
+    stream,
+    recordingEvents,
+    errors,
+    completed,
+    advance(ms) { currentTime += ms },
+  }
 }
 
-test('press starts continuous recognition and release stops then processes once', () => {
+const flush = () => new Promise((resolve) => setImmediate(resolve))
+
+test('selects opus webm when supported', () => {
+  assert.equal(selectRecordingMimeType(FakeMediaRecorder), 'audio/webm;codecs=opus')
+})
+
+test('press starts MediaRecorder capture and release emits audio blob once', async () => {
   const harness = makeHarness()
   assert.equal(harness.controller.press(), true)
   assert.equal(harness.controller.press(), false)
-  assert.equal(FakeRecognition.instances.length, 1)
-  const recognition = FakeRecognition.instances[0]
-  assert.equal(recognition.continuous, true)
-  assert.equal(recognition.interimResults, true)
-  recognition.result('spent 500 on momos')
+  await flush()
+  assert.equal(FakeMediaRecorder.instances.length, 1)
+  harness.advance(1200)
   harness.controller.release()
-  assert.equal(recognition.stopCount, 1)
-  recognition.end()
-  recognition.end()
-  assert.deepEqual(harness.completed, ['spent 500 on momos'])
+  assert.equal(FakeMediaRecorder.instances[0].stopCount, 1)
+  assert.equal(harness.stream.tracks[0].stopped, true)
+  assert.equal(harness.completed.length, 1)
+  assert.ok(harness.completed[0].blob.size > 0)
+  assert.equal(harness.completed[0].mimeType, 'audio/webm;codecs=opus')
 })
 
-test('automatically restarts after service end during a hold and merges segment overlap', () => {
-  const harness = makeHarness()
+test('release before getUserMedia resolves stops tracks without emitting audio', async () => {
+  let resolveStream
+  const stream = new FakeStream()
+  const harness = makeHarness({
+    getUserMedia: () => new Promise((resolve) => { resolveStream = resolve }),
+  })
   harness.controller.press()
-  const first = FakeRecognition.instances[0]
-  first.result('I spent 500 on momos')
-  first.end()
-  assert.equal(harness.completed.length, 0)
-  assert.equal(harness.timers.length, 1)
-  harness.timers[0].callback()
-  const second = FakeRecognition.instances[1]
-  assert.ok(second)
-  second.result('momos and another 300 on travelling')
   harness.controller.release()
-  second.end()
-  assert.deepEqual(harness.completed, ['I spent 500 on momos and another 300 on travelling'])
-})
-
-test('release while restart is pending does not start another recognition session', () => {
-  const harness = makeHarness()
-  harness.controller.press()
-  FakeRecognition.instances[0].end()
-  harness.controller.release()
-  harness.timers[0].callback()
-  assert.equal(FakeRecognition.instances.length, 1)
+  resolveStream(stream)
+  await flush()
+  assert.equal(FakeMediaRecorder.instances.length, 0)
+  assert.equal(stream.tracks[0].stopped, true)
   assert.equal(harness.completed.length, 0)
 })
 
-test('pointer cancellation aborts cleanly without processing a partial recording', () => {
+test('too-short press reports a clear error instead of emitting empty audio', async () => {
   const harness = makeHarness()
   harness.controller.press()
-  const recognition = FakeRecognition.instances[0]
-  recognition.result('partial words')
-  harness.controller.cancelRecording()
-  assert.equal(recognition.abortCount, 1)
-  assert.deepEqual(harness.completed, [])
+  await flush()
+  harness.advance(100)
+  harness.controller.release()
+  assert.equal(harness.completed.length, 0)
+  assert.match(harness.errors.at(-1), /hold the microphone a little longer/i)
 })
 
-test('unmount aborts recognition and cancels a pending restart', () => {
-  const harness = makeHarness()
+test('permission denied error is surfaced clearly', async () => {
+  const harness = makeHarness({
+    getUserMedia: async () => {
+      const error = new Error('denied')
+      error.name = 'NotAllowedError'
+      throw error
+    },
+  })
   harness.controller.press()
-  const recognition = FakeRecognition.instances[0]
-  recognition.result('partial words')
-  recognition.end()
-  harness.controller.cancel()
-  assert.equal(harness.timers[0].cancelled, true)
-  assert.deepEqual(harness.completed, [])
-})
-
-test('permission errors are surfaced and prevent automatic restarts', () => {
-  const harness = makeHarness()
-  harness.controller.press()
-  const recognition = FakeRecognition.instances[0]
-  recognition.onerror({ error: 'not-allowed' })
-  recognition.end()
+  await flush()
   assert.match(harness.errors.at(-1), /microphone access was blocked/i)
-  assert.equal(harness.timers.length, 0)
-  assert.deepEqual(harness.completed, [])
+  assert.equal(harness.recordingEvents.at(-1), false)
 })
 
-test('unsupported recognition provides a clear error without creating a session', () => {
-  const errors = []
-  const controller = createHoldToTalkController({ Recognition: null, onError: (message) => errors.push(message) })
-  controller.activate()
-  controller.press()
-  assert.match(errors.at(-1), /not supported/i)
-})
-
-test('a completed hold with no speech reports an empty-transcription error once', () => {
+test('cancelRecording stops tracks cleanly without invoking onComplete', async () => {
   const harness = makeHarness()
   harness.controller.press()
-  const recognition = FakeRecognition.instances[0]
-  harness.controller.release()
-  recognition.end()
-  recognition.end()
+  await flush()
+  harness.advance(1000)
+  harness.controller.cancelRecording()
+  assert.equal(harness.stream.tracks[0].stopped, true)
   assert.equal(harness.completed.length, 0)
-  assert.equal(harness.errors.filter((error) => /no speech was recognized/i.test(error)).length, 1)
+})
+
+test('unsupported browser reports a clear error without throwing', () => {
+  const errors = []
+  const controller = createHoldToTalkController({
+    MediaRecorderImpl: null,
+    getUserMedia: null,
+    onError: (msg) => errors.push(msg),
+  })
+  controller.activate()
+  assert.equal(controller.press(), false)
+  assert.match(errors.at(-1), /not supported/i)
 })

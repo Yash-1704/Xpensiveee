@@ -16,6 +16,33 @@ export function extractionRequest(text) {
   }
 }
 
+export function transcriptionRequest(audioBase64, mimeType = 'audio/webm') {
+  const audio = String(audioBase64 || '').trim()
+  if (!audio) throw new Error('No audio was captured')
+  return {
+    path: '/api/transcribe',
+    options: { method: 'POST', body: JSON.stringify({ audio, mimeType }) },
+  }
+}
+
+export async function requestTranscription(audioBase64, mimeType, request) {
+  const { path, options } = transcriptionRequest(audioBase64, mimeType)
+  const response = await request(path, options)
+  let payload
+  try { payload = await response.json() } catch {
+    throw new Error('The transcription service returned an unreadable response. Try again.')
+  }
+  if (!payload || typeof payload !== 'object' || typeof payload.transcript !== 'string' || !payload.transcript.trim()) {
+    throw new Error(payload?.error || 'No speech detected in the recording. Hold the mic and try again.')
+  }
+  return {
+    transcript: payload.transcript.trim(),
+    lowConfidence: Boolean(payload.lowConfidence),
+    confidenceReason: typeof payload.confidenceReason === 'string' ? payload.confidenceReason : '',
+    duration: Number.isFinite(Number(payload.duration)) ? Number(payload.duration) : null,
+  }
+}
+
 export async function requestExtraction(text, request) {
   const { path, options } = extractionRequest(text)
   const response = await request(path, options)
@@ -62,7 +89,10 @@ export function applyExtraction(current, extracted) {
   return { preview, complete: hasAmount && hasType && hasTitle }
 }
 
-export function createReviewDraft(extracted = {}) {
+export function createReviewDraft(extracted = {}, options = {}) {
+  const baseReasons = Array.isArray(extracted.reviewReasons) ? [...extracted.reviewReasons] : []
+  if (options.lowConfidence && !baseReasons.includes('transcript')) baseReasons.push('transcript')
+  if (options.lowConfidence && !baseReasons.includes('amount')) baseReasons.push('amount')
   return {
     id: `extracted-${Date.now()}-${draftSequence++}`,
     amount: extracted.amount == null ? '' : String(extracted.amount),
@@ -71,8 +101,8 @@ export function createReviewDraft(extracted = {}) {
     category: categories.includes(extracted.category) ? extracted.category : 'Other',
     description: typeof extracted.description === 'string' ? extracted.description : '',
     transactionDate: isDate(extracted.transactionDate) ? extracted.transactionDate : '',
-    needsReview: Boolean(extracted.needsReview),
-    reviewReasons: Array.isArray(extracted.reviewReasons) ? extracted.reviewReasons : [],
+    needsReview: Boolean(extracted.needsReview) || baseReasons.length > 0,
+    reviewReasons: baseReasons,
     saved: false,
     saveError: '',
   }

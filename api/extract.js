@@ -45,12 +45,15 @@ function normalizeExtractedTransaction(value) {
   const transactionDate = candidateDate && !Number.isNaN(candidateDate.getTime())
     && candidateDate.toISOString().slice(0, 10) === value.transactionDate ? value.transactionDate : null
   const description = typeof value.description === 'string' && value.description.length <= 500 ? value.description.trim() : ''
-  const reviewReasons = []
-  if (amount == null) reviewReasons.push('amount')
-  if (!type) reviewReasons.push('type')
-  if (!title) reviewReasons.push('title')
-  if (!transactionDate) reviewReasons.push('date')
-  if (typeof value.description === 'string' && value.description.length > 500) reviewReasons.push('description')
+  const reviewReasons = Array.isArray(value.reviewReasons)
+    ? value.reviewReasons.filter((reason) => typeof reason === 'string' && reason.length <= 40)
+    : []
+  if (amount == null && !reviewReasons.includes('amount')) reviewReasons.push('amount')
+  if (!type && !reviewReasons.includes('type')) reviewReasons.push('type')
+  if (!title && !reviewReasons.includes('title')) reviewReasons.push('title')
+  if (!transactionDate && !reviewReasons.includes('date')) reviewReasons.push('date')
+  if (typeof value.description === 'string' && value.description.length > 500 && !reviewReasons.includes('description')) reviewReasons.push('description')
+  if (value.amountConfidence && value.amountConfidence !== 'high' && !reviewReasons.includes('amount')) reviewReasons.push('amount')
   if (value.needsReview && !reviewReasons.length) reviewReasons.push('review')
   return {
     amount,
@@ -87,9 +90,16 @@ function prompt(text) {
   return `Extract every distinct personal finance transaction in this complete speech transcript: "${text}"
 Current date: ${currentDate} (Asia/Kolkata).
 Return only valid JSON with this exact shape:
-{"transactions":[{"amount":number|null,"type":"expense|income|null","title":string,"category":"${categories.join('|')}","description":string,"transactionDate":"YYYY-MM-DD or null","needsReview":boolean}]}
+{"transactions":[{"amount":number|null,"amountConfidence":"high|medium|low","type":"expense|income|null","title":string,"category":"${categories.join('|')}","description":string,"transactionDate":"YYYY-MM-DD or null","needsReview":boolean,"reviewReasons":string[]}]}
 Rules:
-- Amount is in INR rupees, not paise.
+- Amount is in INR rupees (NOT paise). Preserve exact decimals (e.g., 500.50 stays 500.5, never round or truncate).
+- NEVER silently change, round, rescale, or invent a monetary amount. Distinguish strictly between 50, 500, 5000, and 500.50.
+- Understand Indian English and Hinglish number expressions accurately:
+  "pachaas" = 50, "sau" / "ek sau" = 100, "dedh sau" = 150, "dhai sau" = 250,
+  "paanch sau" / "five hundred" = 500, "saade paanch sau" = 550, "hazaar" / "ek hazaar" = 1000,
+  "one thousand five hundred" / "dedh hazaar" = 1500, "do hazaar" = 2000, "paanch hazaar" = 5000, "ek lakh" = 100000.
+- Carefully distinguish transaction amounts from dates (e.g., "25th December"), quantities (e.g., "2 plates", "3 tickets", "4 coffees"), times, or unrelated numbers.
+- If an amount is ambiguous, could be misheard, or has unclear association with an item, set amountConfidence to "low" or "medium", set needsReview true, and include "amount" in reviewReasons.
 - Return one transaction object for each distinct purchase, expense, or income. Never combine separate items into one total.
 - Associate amounts and dates with the descriptions they refer to, even when the transcript mentions descriptions first and amounts later. Use names and explicit references in the full transcript to make those associations.
 - For phrases like "another 300", make a separate transaction and associate the amount with the immediately described item.
