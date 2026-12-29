@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   BarChart3, ChevronLeft, ChevronRight, Download, LayoutDashboard,
   Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, WalletCards,
@@ -17,6 +17,28 @@ import { createTransactionRevision } from './transactionRevision.js'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
 const colors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--brand-strong)', 'var(--muted)']
+const navItems = [
+  { id: 'dashboard', label: 'Overview', mobileLabel: 'Home', icon: LayoutDashboard },
+  { id: 'transactions', label: 'Transactions', mobileLabel: 'Entries', icon: ReceiptText },
+  { id: 'analytics', label: 'Analytics', mobileLabel: 'Insights', icon: BarChart3 },
+  { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: SettingsIcon },
+]
+const mobileSlotMap = { dashboard: 0, transactions: 1, analytics: 3, settings: 4 }
+
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  )
+  useEffect(() => {
+    const query = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    if (!query) return undefined
+    const handle = (event) => setReduced(event.matches)
+    query.addEventListener('change', handle)
+    return () => query.removeEventListener('change', handle)
+  }, [])
+  return reduced
+}
+
 const formatMoney = (paise, currency = 'INR') =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(paise / 100)
 const todayIso = () => new Date().toISOString().slice(0, 10)
@@ -81,9 +103,12 @@ function PageSkeleton({ variant = 'dashboard' }) {
   )
 }
 
-function TransactionRow({ item, currency, onEdit, onDelete }) {
+function TransactionRow({ item, currency, onEdit, onDelete, isNew = false, index = 0 }) {
   return (
-    <div className="transaction-row">
+    <div
+      className={`transaction-row${isNew ? ' is-new' : ''}`}
+      style={{ '--row-delay': `${Math.min(index, 6) * 40}ms` }}
+    >
       <div className={`category-dot ${item.type === 'income' ? 'income' : ''}`}>{item.category?.charAt(0) || 'O'}</div>
       <div className="transaction-main">
         <strong>{item.title}</strong>
@@ -98,13 +123,21 @@ function TransactionRow({ item, currency, onEdit, onDelete }) {
   )
 }
 
-function Dashboard({ currency, onEdit, onDelete, onAdd, revision }) {
+function Dashboard({ currency, onEdit, onDelete, onAdd, revision, reducedMotion }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const [newIds, setNewIds] = useState(() => new Set())
+  const knownIdsRef = useRef(null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   useEffect(() => {
     const controller = new AbortController()
     api('/api/dashboard', { signal: controller.signal }).then((response) => response.json()).then((nextData) => {
+      const nextIds = (nextData.recent || []).map((row) => row._id)
+      if (knownIdsRef.current) {
+        const added = nextIds.filter((id) => !knownIdsRef.current.has(id))
+        if (added.length) setNewIds(new Set(added))
+      }
+      knownIdsRef.current = new Set(nextIds)
       setData(nextData)
       setError('')
     }).catch((err) => { if (err.name !== 'AbortError') setError(err.message) })
@@ -119,11 +152,11 @@ function Dashboard({ currency, onEdit, onDelete, onAdd, revision }) {
   }))
   return (
     <div className="page-stack">
-      <header className="page-header">
+      <header className="page-header reveal" style={{ '--stagger': '0ms' }}>
         <div><p>Your money, at a glance</p><h1>Overview</h1></div>
       </header>
       {error && <div className="error-banner" role="alert">Could not refresh the latest totals. Showing the last saved view.</div>}
-      <section className="balance-hero glass-surface" aria-label="Balance summary">
+      <section className="balance-hero glass-surface reveal" style={{ '--stagger': '50ms' }} aria-label="Balance summary">
         <div className="balance-hero-top">
           <div><span className="balance-label">Available balance</span><strong className="balance-amount">{formatMoney(data.balance, currency)}</strong></div>
           <div className="balance-mark"><WalletCards size={23} /></div>
@@ -135,26 +168,26 @@ function Dashboard({ currency, onEdit, onDelete, onAdd, revision }) {
         </div>
       </section>
       <div className="dashboard-grid">
-        <section className="chart-section">
+        <section className="chart-section editorial-card reveal" style={{ '--stagger': '110ms' }}>
           <div className="panel-head"><div><span>Spending trend</span><small>Last 6 months</small></div></div>
           {months.length ? (
             <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%">
-              <BarChart data={months} barCategoryGap="38%" margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
+              <BarChart data={months} barCategoryGap="36%" margin={{ top: 8, right: 6, bottom: 0, left: -24 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="name" tick={{ fill: 'var(--muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
-                <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} cursor={{ fill: 'var(--panel-2)' }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
-                <Bar dataKey="amount" fill="var(--brand)" maxBarSize={44} radius={[10, 10, 4, 4]} />
+                <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} cursor={{ fill: 'var(--panel-2)', radius: 8 }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
+                <Bar dataKey="amount" fill="var(--brand)" maxBarSize={42} radius={[10, 10, 4, 4]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
               </BarChart>
             </ResponsiveContainer></div>
           ) : <EmptyState text="Log an expense to start your spending trend." />}
         </section>
-        <section className="category-section">
+        <section className="category-section editorial-card reveal" style={{ '--stagger': '160ms' }}>
           <div className="panel-head"><div><span>By category</span><small>This month</small></div></div>
           {data.categoryRows.length ? (
             <>
               <div className="category-chart"><ResponsiveContainer width="100%" height="100%">
-                <PieChart><Pie data={data.categoryRows} dataKey="amountPaise" nameKey="category" innerRadius={48} outerRadius={70} paddingAngle={3}>
+                <PieChart><Pie data={data.categoryRows} dataKey="amountPaise" nameKey="category" innerRadius={48} outerRadius={70} paddingAngle={3} isAnimationActive={!reducedMotion} animationDuration={560} animationEasing="ease-out">
                   {data.categoryRows.map((row, index) => <Cell key={row.category} fill={colors[index % colors.length]} />)}
                 </Pie><Tooltip formatter={(value) => formatMoney(value, currency)} wrapperClassName="chart-tooltip" contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} /></PieChart>
               </ResponsiveContainer><div className="category-center"><span>Spent this month</span><strong>{formatMoney(categorySpend, currency)}</strong></div></div>
@@ -165,11 +198,21 @@ function Dashboard({ currency, onEdit, onDelete, onAdd, revision }) {
           ) : <EmptyState text="No expenses this month" />}
         </section>
       </div>
-      <section className="recent-section">
+      <section className="recent-section reveal" style={{ '--stagger': '210ms' }}>
         <div className="panel-head"><div><span>Recent transactions</span><small>Latest activity</small></div></div>
-        {data.recent.length ? data.recent.map((item) => (
-          <TransactionRow key={item._id} item={item} currency={currency} onEdit={onEdit} onDelete={onDelete} />
-        )) : <EmptyState text="Your first entry will show up here." onAction={onAdd} />}
+        <div className="transaction-group">
+          {data.recent.length ? data.recent.map((item, index) => (
+            <TransactionRow
+              key={item._id}
+              item={item}
+              currency={currency}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              isNew={newIds.has(item._id)}
+              index={index}
+            />
+          )) : <EmptyState text="Your first entry will show up here." onAction={onAdd} />}
+        </div>
       </section>
     </div>
   )
@@ -182,12 +225,20 @@ function Transactions({ currency, onEdit, onDelete, revision }) {
   const [filters, setFilters] = useState({ search: '', type: '', category: '', from: '', to: '' })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [newIds, setNewIds] = useState(() => new Set())
+  const knownIdsRef = useRef(null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const page = pageState.revision === revisionNumber ? pageState.page : 1
   useEffect(() => {
     const controller = new AbortController()
     const params = new URLSearchParams({ page, limit: '20', ...filters })
     api(`/api/transactions?${params}`, { signal: controller.signal }).then((response) => response.json()).then((data) => {
+      const nextIds = (data.items || []).map((row) => row._id)
+      if (knownIdsRef.current) {
+        const added = nextIds.filter((id) => !knownIdsRef.current.has(id))
+        if (added.length) setNewIds(new Set(added))
+      }
+      knownIdsRef.current = new Set(nextIds)
       setItems(data.items); setTotal(data.total)
       setError('')
       setLoading(false)
@@ -196,14 +247,16 @@ function Transactions({ currency, onEdit, onDelete, revision }) {
   }, [page, filters, revisionNumber])
   const pages = Math.max(1, Math.ceil(total / 20))
   function updateFilter(key, value) {
+    knownIdsRef.current = null
+    setNewIds(new Set())
     setLoading(true)
     setPageState({ page: 1, revision: revisionNumber })
     setFilters((current) => ({ ...current, [key]: value }))
   }
   return (
     <div className="page-stack">
-      <header className="page-header"><div><p>Money log</p><h1>Transactions</h1></div></header>
-      <section className="filter-bar">
+      <header className="page-header reveal" style={{ '--stagger': '0ms' }}><div><p>Money log</p><h1>Transactions</h1></div></header>
+      <section className="filter-bar reveal" style={{ '--stagger': '45ms' }}>
         <label className="search-box"><Search size={17} /><input value={filters.search} onChange={(event) => updateFilter('search', event.target.value)} placeholder="Search transactions" /></label>
         <select value={filters.type} onChange={(event) => updateFilter('type', event.target.value)}><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
         <select value={filters.category} onChange={(event) => updateFilter('category', event.target.value)}><option value="">All categories</option>{categories.map((category) => <option key={category}>{category}</option>)}</select>
@@ -211,21 +264,29 @@ function Transactions({ currency, onEdit, onDelete, revision }) {
         <input type="date" value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} aria-label="To date" />
       </section>
       {error && <div className="error-banner" role="alert">{error}</div>}
-      <section className="transaction-list">
-        {loading ? <PageSkeleton variant="transactions" /> : items.length ? items.map((item) => (
-          <TransactionRow key={item._id} item={item} currency={currency} onEdit={onEdit} onDelete={onDelete} />
+      <section className="transaction-list transaction-group reveal" style={{ '--stagger': '90ms' }}>
+        {loading ? <PageSkeleton variant="transactions" /> : items.length ? items.map((item, index) => (
+          <TransactionRow
+            key={item._id}
+            item={item}
+            currency={currency}
+            onEdit={onEdit}
+            onDelete={onDelete}
+            isNew={newIds.has(item._id)}
+            index={index}
+          />
         )) : <EmptyState text="No transactions match these filters" />}
         {total > 0 && <div className="pagination">
           <span>{(page - 1) * 20 + 1}-{Math.min(page * 20, total)} of {total}</span>
-          <button className="icon-button" disabled={page === 1} onClick={() => { setLoading(true); setPageState({ page: page - 1, revision: revisionNumber }) }}><ChevronLeft size={18} /></button>
-          <button className="icon-button" disabled={page >= pages} onClick={() => { setLoading(true); setPageState({ page: page + 1, revision: revisionNumber }) }}><ChevronRight size={18} /></button>
+          <button className="icon-button" disabled={page === 1} onClick={() => { knownIdsRef.current = null; setLoading(true); setPageState({ page: page - 1, revision: revisionNumber }) }}><ChevronLeft size={18} /></button>
+          <button className="icon-button" disabled={page >= pages} onClick={() => { knownIdsRef.current = null; setLoading(true); setPageState({ page: page + 1, revision: revisionNumber }) }}><ChevronRight size={18} /></button>
         </div>}
       </section>
     </div>
   )
 }
 
-function Analytics({ currency, revision }) {
+function Analytics({ currency, revision, reducedMotion }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
@@ -243,10 +304,10 @@ function Analytics({ currency, revision }) {
   const monthly = data.monthly.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
   return (
     <div className="page-stack">
-      <header className="page-header"><div><p>Insights</p><h1>Analytics</h1></div></header>
+      <header className="page-header reveal" style={{ '--stagger': '0ms' }}><div><p>Insights</p><h1>Analytics</h1></div></header>
       {error && <div className="error-banner" role="alert">Could not refresh analytics. Showing the last saved view.</div>}
       <div className="analytics-grid">
-        <section className="analytics-panel">
+        <section className="analytics-panel editorial-card reveal" style={{ '--stagger': '50ms' }}>
           <div className="panel-head"><div><span>Income vs expense</span><small>Monthly</small></div></div>
           {monthly.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
             <BarChart data={monthly} barCategoryGap="28%" margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
@@ -254,12 +315,12 @@ function Analytics({ currency, revision }) {
               <XAxis dataKey="month" tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
               <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
-              <Bar dataKey="income" fill="var(--income)" maxBarSize={36} radius={[9, 9, 3, 3]} />
-              <Bar dataKey="expense" fill="var(--expense)" maxBarSize={36} radius={[9, 9, 3, 3]} />
+              <Bar dataKey="income" fill="var(--income)" maxBarSize={36} radius={[9, 9, 3, 3]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
+              <Bar dataKey="expense" fill="var(--expense)" maxBarSize={36} radius={[9, 9, 3, 3]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
             </BarChart>
           </ResponsiveContainer></div> : <EmptyState />}
         </section>
-        <section className="analytics-panel">
+        <section className="analytics-panel editorial-card reveal" style={{ '--stagger': '105ms' }}>
           <div className="panel-head"><div><span>Daily expenditure</span><small>Recent activity</small></div></div>
           {daily.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
             <LineChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -25 }}>
@@ -267,11 +328,11 @@ function Analytics({ currency, revision }) {
               <XAxis dataKey="date" hide />
               <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
               <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
-              <Line type="monotone" dataKey="expense" stroke="var(--expense)" strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="expense" stroke="var(--expense)" strokeWidth={2.5} dot={false} isAnimationActive={!reducedMotion} animationDuration={580} animationEasing="ease-out" />
             </LineChart>
           </ResponsiveContainer></div> : <EmptyState />}
         </section>
-        <section className="analytics-category">
+        <section className="analytics-category editorial-card reveal" style={{ '--stagger': '160ms' }}>
           <div className="panel-head"><div><span>Category breakdown</span><small>All recorded spending</small></div></div>
           {data.category.length ? data.category.map((row, index) => (
             <div className="category-progress" key={row.category}>
@@ -298,8 +359,8 @@ function Settings({ currency, setCurrency, theme, setTheme, onLogout }) {
   }
   return (
     <div className="page-stack">
-      <header className="page-header"><div><p>Preferences</p><h1>Settings</h1></div></header>
-      <section className="settings-list">
+      <header className="page-header reveal" style={{ '--stagger': '0ms' }}><div><p>Preferences</p><h1>Settings</h1></div></header>
+      <section className="settings-list reveal" style={{ '--stagger': '50ms' }}>
         <div className="settings-row"><div><strong>Theme</strong><span>Choose your preferred appearance</span></div>
           <div className="segmented"><button className={theme === 'dark' ? 'active' : ''} onClick={() => setTheme('dark')}><Moon size={16} />Dark</button><button className={theme === 'light' ? 'active' : ''} onClick={() => setTheme('light')}><Sun size={16} />Light</button></div>
         </div>
@@ -317,6 +378,7 @@ function Settings({ currency, setCurrency, theme, setTheme, onLogout }) {
 
 function AddModal({ item, onClose, onSaved }) {
   const [mode, setMode] = useState(item ? 'manual' : 'manual')
+  const [closing, setClosing] = useState(false)
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
   const voiceSupported = Boolean(Recognition)
   const [listening, setListening] = useState(false)
@@ -330,6 +392,23 @@ function AddModal({ item, onClose, onSaved }) {
   const [drafts, setDrafts] = useState([])
   const [batchSaving, setBatchSaving] = useState(false)
   const activePointer = useRef(null)
+  const closeTimerRef = useRef(null)
+
+  const requestClose = useCallback(() => {
+    if (closing || batchSaving) return
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced) { onClose(); return }
+    setClosing(true)
+    closeTimerRef.current = window.setTimeout(() => onClose(), 170)
+  }, [closing, batchSaving, onClose])
+
+  useEffect(() => () => { if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current) }, [])
+
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape') requestClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [requestClose])
   const [voiceController] = useState(() => createHoldToTalkController({
     Recognition,
     onTranscript: setText,
@@ -505,9 +584,9 @@ function AddModal({ item, onClose, onSaved }) {
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" onMouseDown={(event) => event.target === event.currentTarget && !batchSaving && onClose()}>
-      <div className="modal-card glass-surface">
-        <header className="modal-header"><div><p>{item ? 'Edit transaction' : 'New transaction'}</p><h2>{item ? 'Update details' : 'Add an entry'}</h2></div><button className="icon-button" onClick={onClose} disabled={batchSaving}><X size={19} /></button></header>
+    <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="dialog" aria-modal="true" onMouseDown={(event) => event.target === event.currentTarget && requestClose()}>
+      <div className={`modal-card glass-surface${closing ? ' is-closing' : ''}`}>
+        <header className="modal-header"><div><p>{item ? 'Edit transaction' : 'New transaction'}</p><h2>{item ? 'Update details' : 'Add an entry'}</h2></div><button className="icon-button" onClick={requestClose} disabled={batchSaving} aria-label="Close modal"><X size={19} /></button></header>
         {!item && <div className="entry-options">
           <button className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')}><ReceiptText size={18} /><span>Manual</span></button>
           <button className={mode === 'voice' ? 'active' : ''} onClick={() => setMode('voice')}><Mic size={18} /><span>Voice</span></button>
@@ -600,6 +679,118 @@ function AddModal({ item, onClose, onSaved }) {
   )
 }
 
+function TopNavPill({ view, onNavigate, onAdd, onLogout }) {
+  const tabsRef = useRef(null)
+  const tabRefs = useRef({})
+  const [pill, setPill] = useState({ left: 0, width: 0, ready: false })
+
+  const measure = useCallback(() => {
+    const activeEl = tabRefs.current[view]
+    const container = tabsRef.current
+    if (!activeEl || !container) return
+    const nextLeft = activeEl.offsetLeft
+    const nextWidth = activeEl.offsetWidth
+    setPill((current) =>
+      current.left === nextLeft && current.width === nextWidth && current.ready
+        ? current
+        : { left: nextLeft, width: nextWidth, ready: true },
+    )
+  }, [view])
+
+  useLayoutEffect(() => {
+    measure()
+  }, [measure])
+
+  useEffect(() => {
+    const container = tabsRef.current
+    if (!container || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [measure])
+
+  return (
+    <div className="top-nav-wrap">
+      <header className="top-nav-pill glass-surface" aria-label="Primary navigation">
+        <button type="button" className="top-nav-brand" onClick={() => onNavigate('dashboard')} aria-label="Xpensivee home">
+          <span className="brand-mark compact"><img src="/icon.svg" alt="" /></span>
+          <strong>Xpensivee</strong>
+        </button>
+        <nav className="top-nav-tabs" ref={tabsRef} aria-label="Main sections">
+          <span
+            className={`top-nav-indicator${pill.ready ? ' is-ready' : ''}`}
+            style={{ width: `${pill.width}px`, transform: `translateX(${pill.left}px)` }}
+            aria-hidden="true"
+          />
+          {navItems.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              ref={(el) => { tabRefs.current[id] = el }}
+              className={view === id ? 'active' : ''}
+              aria-current={view === id ? 'page' : undefined}
+              onClick={() => onNavigate(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div className="top-nav-actions">
+          <button type="button" className="top-nav-lock" onClick={onLogout} aria-label="Lock app" title="Lock app">
+            <LogOut size={16} />
+          </button>
+          <button type="button" className="top-nav-add" onClick={onAdd} aria-label="Add transaction">
+            <Plus size={16} strokeWidth={2.6} />
+            <span>Add</span>
+          </button>
+        </div>
+      </header>
+    </div>
+  )
+}
+
+function MobileDock({ view, onNavigate, onAdd }) {
+  const slot = mobileSlotMap[view] ?? 0
+  return (
+    <div className="mobile-dock-wrap">
+      <nav className="mobile-nav glass-surface" aria-label="Mobile navigation">
+        <span
+          className="mobile-dock-indicator"
+          style={{ transform: `translateX(${slot * 100}%)` }}
+          aria-hidden="true"
+        />
+        {navItems.slice(0, 2).map(({ id, mobileLabel, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={view === id ? 'active' : ''}
+            aria-current={view === id ? 'page' : undefined}
+            onClick={() => onNavigate(id)}
+          >
+            <Icon size={19} />
+            <span>{mobileLabel}</span>
+          </button>
+        ))}
+        <button type="button" className="dock-add" onClick={onAdd} aria-label="Add transaction">
+          <Plus size={24} strokeWidth={2.5} />
+        </button>
+        {navItems.slice(2).map(({ id, mobileLabel, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            className={view === id ? 'active' : ''}
+            aria-current={view === id ? 'page' : undefined}
+            onClick={() => onNavigate(id)}
+          >
+            <Icon size={19} />
+            <span>{mobileLabel}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  )
+}
+
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false)
   const [authChecked, setAuthChecked] = useState(false)
@@ -609,6 +800,7 @@ export default function App() {
   const [toast, setToast] = useState(null)
   const [currency, setCurrency] = useState(() => localStorage.getItem('xpensivee-currency') || 'INR')
   const [theme, setTheme] = useState(() => localStorage.getItem('xpensivee-theme') || 'dark')
+  const reducedMotion = usePrefersReducedMotion()
 
   useEffect(() => {
     if (!toast) return undefined
@@ -655,30 +847,21 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand"><div className="brand-mark"><img src="/icon.svg" alt="" /></div><strong>Xpensivee</strong></div>
-        <nav>
-          <button className={view === 'dashboard' ? 'active glass-surface' : ''} onClick={() => setView('dashboard')}><LayoutDashboard size={19} /><span>Dashboard</span></button>
-          <button className={view === 'transactions' ? 'active glass-surface' : ''} onClick={() => setView('transactions')}><ReceiptText size={19} /><span>Transactions</span></button>
-          <button className={view === 'analytics' ? 'active glass-surface' : ''} onClick={() => setView('analytics')}><BarChart3 size={19} /><span>Analytics</span></button>
-          <button className={view === 'settings' ? 'active glass-surface' : ''} onClick={() => setView('settings')}><SettingsIcon size={19} /><span>Settings</span></button>
-        </nav>
-        <button className="sidebar-logout" onClick={logout}><LogOut size={18} /><span>Lock app</span></button>
-      </aside>
+      <div className="ambient-glow" aria-hidden="true">
+        <span className="glow-orb orb-emerald" />
+        <span className="glow-orb orb-slate" />
+        <span className="glow-orb orb-indigo" />
+      </div>
+      <TopNavPill view={view} onNavigate={setView} onAdd={() => setModal({})} onLogout={logout} />
       <main className="main-content">
-        {view === 'dashboard' && <Dashboard currency={currency} revision={revision} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
-        {view === 'transactions' && <Transactions currency={currency} revision={revision} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
-        {view === 'analytics' && <Analytics currency={currency} revision={revision} />}
-        {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} onLogout={logout} />}
+        <div key={view} className="page-transition">
+          {view === 'dashboard' && <Dashboard currency={currency} revision={revision} reducedMotion={reducedMotion} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+          {view === 'transactions' && <Transactions currency={currency} revision={revision} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+          {view === 'analytics' && <Analytics currency={currency} revision={revision} reducedMotion={reducedMotion} />}
+          {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} onLogout={logout} />}
+        </div>
       </main>
-      <nav className="mobile-nav glass-surface">
-        <button className={view === 'dashboard' ? 'active' : ''} onClick={() => setView('dashboard')}><LayoutDashboard size={20} /><span>Home</span></button>
-        <button className={view === 'transactions' ? 'active' : ''} onClick={() => setView('transactions')}><ReceiptText size={20} /><span>Entries</span></button>
-        <button className="dock-add glass-surface" onClick={() => setModal({})} aria-label="Add transaction"><Plus size={24} /></button>
-        <button className={view === 'analytics' ? 'active' : ''} onClick={() => setView('analytics')}><BarChart3 size={20} /><span>Insights</span></button>
-        <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><SettingsIcon size={20} /><span>Settings</span></button>
-      </nav>
-      <button className="fab glass-surface" onClick={() => setModal({})} aria-label="Add transaction"><Plus size={24} /></button>
+      <MobileDock view={view} onNavigate={setView} onAdd={() => setModal({})} />
       {modal && <AddModal item={modal._id ? modal : null} onClose={() => setModal(null)} onSaved={saved} />}
       {toast && <div className={`toast glass-surface ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}>{toast.message}</div>}
     </div>
