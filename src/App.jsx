@@ -938,7 +938,6 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
   const necessityStats = ['essential', 'useful', 'avoidable'].map((necessity) => ({ necessity, amountPaise: necessitySource?.find((row) => row.necessity === necessity)?.amountPaise || 0 }))
   const necessityTotal = necessityStats.reduce((sum, row) => sum + row.amountPaise, 0)
   const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
-  const fullDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
   const dailyTickCount = Math.min(5, daily.length)
   const dailyTicks = daily.length < 2 ? daily.map((row) => row.date) : Array.from({ length: dailyTickCount }, (_, index) => daily[Math.round(index * (daily.length - 1) / (dailyTickCount - 1))].date)
   return (
@@ -970,7 +969,7 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" strokeOpacity={0.48} />
               <XAxis dataKey="date" ticks={dailyTicks} padding={{ left: 8, right: 8 }} tickFormatter={shortDate} tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
-              <Tooltip wrapperClassName="chart-tooltip" cursor={false} allowEscapeViewBox={{ x: false, y: true }} labelFormatter={(value) => fullDate(String(value))} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
+              <Tooltip wrapperClassName="chart-tooltip trend-chart-tooltip" position={{ y: 2 }} cursor={false} allowEscapeViewBox={{ x: false, y: false }} content={({ active, payload, label }) => active && payload?.length ? <div className="trend-tooltip-pill">{shortDate(String(label))} · {formatCompactChartMoney(Number(payload[0].value) || 0, currency)}</div> : null} />
               <Area type="monotone" dataKey="expense" stroke="var(--expense)" strokeWidth={1.75} fill="url(#analytics-expense-area)" dot={false} activeDot={{ r: 3, strokeWidth: 0 }} isAnimationActive={!reducedMotion} animationDuration={580} animationEasing="ease-out" />
             </AreaChart>
           </ResponsiveContainer></div> : <EmptyState />}
