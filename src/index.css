@@ -1416,7 +1416,10 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
     text-align: center;
   }
   .modal-backdrop {
+    position: fixed;
+    inset: 0;
     z-index: 70;
+    display: flex;
     align-items: flex-end;
     justify-content: center;
     padding: 0;
@@ -1425,6 +1428,8 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
     display: flex;
     flex-direction: column;
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
     max-height: 88dvh;
     overflow: hidden;
     padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
@@ -1434,6 +1439,7 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
   .modal-card .modal-header,
   .modal-card .entry-options {
     flex-shrink: 0;
+    width: 100%;
   }
   .modal-card .transaction-form,
   .modal-card .voice-entry,
@@ -1441,10 +1447,19 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
   .modal-card .scan-entry,
   .modal-card .ai-entry {
     flex: 1 1 auto;
+    width: 100%;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
+  }
+  .modal-card .voice-entry {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 320px;
+    padding: 28px 20px 36px;
   }
   .modal-card.is-closing {
     animation: sheet-out 170ms cubic-bezier(.4, 0, 1, 1) both;
@@ -2389,7 +2404,11 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
   .person-avatar { width: 34px; height: 34px; border-radius: 12px; font-size: 13px; }
   .person-net { font-size: 12px; }
   .owes-action-btn { min-height: 44px; padding: 0 14px; font-size: 13px; }
-  .owes-summary-grid strong { font-size: 13px; }
+  .owes-summary-grid strong {
+    font-size: 12px;
+    white-space: normal;
+    line-height: 1.25;
+  }
 }
 
 /* ============================================================================
