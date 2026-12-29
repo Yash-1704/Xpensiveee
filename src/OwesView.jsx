@@ -442,6 +442,7 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const [error, setError] = useState('')
   const [selectedPersonId, setSelectedPersonId] = useState(null)
+  const [actionPerson, setActionPerson] = useState(null)
   const [modalState, setModalState] = useState(null)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
@@ -473,6 +474,16 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
       await api('/api/owes', { method: 'PUT', body: JSON.stringify({ action: 'settle_person', personId: person._id }) })
       refresh(`Settled up with ${person.name}`)
     } catch (err) { onNotify?.({ message: err.message, kind: 'error' }) }
+  }
+
+  async function deletePerson(person) {
+    if (!window.confirm(`Delete ${person.name} and all associated owe entries?`)) return
+    try {
+      await api(`/api/people?id=${encodeURIComponent(person._id)}`, { method: 'DELETE' })
+      setActionPerson(null)
+      if (selectedPersonId === person._id) setSelectedPersonId(null)
+      refresh(`${person.name} deleted`)
+    } catch (err) { onNotify?.({ message: err.message || 'Could not delete person.', kind: 'error' }) }
   }
 
   async function toggleSettled(entry) {
@@ -658,7 +669,7 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
                 className="person-row"
                 key={person._id}
                 onPointerDown={(event) => {
-                  if (event.button !== 0 || person.openCount <= 0) return
+                  if (event.button !== 0) return
                   didLongPress = false
                   startPos = { x: event.clientX, y: event.clientY }
                   holdTimer = window.setTimeout(() => {
@@ -667,7 +678,7 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
                     if (typeof navigator !== 'undefined' && navigator.vibrate) {
                       try { navigator.vibrate(14) } catch {}
                     }
-                    void settlePerson(person)
+                    setActionPerson(person)
                   }, 480)
                 }}
                 onPointerMove={(event) => {
@@ -676,6 +687,8 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
                 }}
                 onPointerUp={cancel}
                 onPointerCancel={cancel}
+                onPointerLeave={cancel}
+                onContextMenu={(event) => { event.preventDefault(); cancel(); didLongPress = true; setActionPerson(person) }}
                 onClick={() => {
                   if (didLongPress) {
                     didLongPress = false
@@ -687,7 +700,7 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
                 <span className="person-avatar">{person.name.charAt(0).toUpperCase()}</span>
                 <span className="transaction-main">
                   <strong>{person.name}</strong>
-                  <span>{person.openCount > 0 ? `${person.openCount} open · hold to settle` : 'All settled'}</span>
+                  <span>{person.openCount > 0 ? `${person.openCount} open · hold for options` : 'All settled'}</span>
                 </span>
                 <strong className={`person-net ${netClass(person.netPaise)}`}>{netLabel(person.netPaise, currency)}</strong>
                 <ChevronRight size={17} className="person-chevron" aria-hidden="true" />
@@ -702,6 +715,15 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
           )}
         </div>
       </section>
+
+      {actionPerson && <div className="person-actions-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setActionPerson(null) }}>
+        <section className="person-actions-sheet glass-surface" role="dialog" aria-modal="true" aria-labelledby="person-actions-title">
+          <div className="person-actions-heading"><div><h2 id="person-actions-title">{actionPerson.name}</h2><p>{actionPerson.openCount > 0 ? `${actionPerson.openCount} open · ${netLabel(actionPerson.netPaise, currency)}` : 'All settled'}</p></div><button type="button" className="icon-button" aria-label="Close actions" onClick={() => setActionPerson(null)}><X size={17} /></button></div>
+          {actionPerson.openCount > 0 && <button type="button" className="person-action-button" onClick={() => { const person = actionPerson; setActionPerson(null); void settlePerson(person) }}><CheckCircle2 size={17} /><span>Settle up</span></button>}
+          <button type="button" className="person-action-button is-destructive" onClick={() => void deletePerson(actionPerson)}><Trash2 size={17} /><span>Delete person</span></button>
+          <button type="button" className="person-action-button is-cancel" onClick={() => setActionPerson(null)}>Cancel</button>
+        </section>
+      </div>}
 
       {modalState && (
         <OweModal

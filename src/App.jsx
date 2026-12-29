@@ -45,6 +45,8 @@ function usePrefersReducedMotion() {
 
 const formatMoney = (paise, currency = 'INR') =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(paise / 100)
+const formatCompactChartMoney = (amount, currency = 'INR') =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: Number.isInteger(amount) ? 0 : 2 }).format(amount)
 const todayIso = () => {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -569,7 +571,7 @@ function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="name" tick={{ fill: 'var(--muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
-                <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} cursor={false} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
+                <Tooltip wrapperClassName="chart-tooltip trend-chart-tooltip" position={{ y: 2 }} allowEscapeViewBox={{ x: false, y: false }} cursor={false} content={({ active, payload, label }) => active && payload?.length ? <div className="trend-tooltip-pill">{label} · {formatCompactChartMoney(Number(payload[0].value) || 0, currency)}</div> : null} />
                 <Bar dataKey="amount" fill="var(--brand)" barSize={months.length <= 3 ? 82 : months.length <= 6 ? 52 : 30} radius={[10, 10, 4, 4]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
               </BarChart>
             </ResponsiveContainer></div>
