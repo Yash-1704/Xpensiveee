@@ -3088,3 +3088,8 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 .daily-spend-panel .panel-head { display: flex; flex-flow: row nowrap; align-items: center; justify-content: space-between; gap: 8px; }
 .daily-spend-panel .panel-head > .chart-range-switch { display: flex; flex-flow: row nowrap; flex: 0 0 auto; align-items: center; gap: 4px; width: max-content; }
 .daily-spend-panel .chart-range-switch button { flex: 0 0 auto; padding: 0 10px; white-space: nowrap; }
+
+@media (min-width: 768px) {
+  .page-stack { padding-top: 96px; }
+  html { scroll-padding-top: 96px; }
+}
