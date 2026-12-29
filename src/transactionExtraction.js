@@ -43,6 +43,23 @@ export async function requestTranscription(audioBase64, mimeType, request) {
   }
 }
 
+export async function requestScreenshotScan(images, request) {
+  if (!Array.isArray(images) || !images.length) throw new Error('Upload at least one screenshot.')
+  const response = await request('/api/scan-screenshot', {
+    method: 'POST',
+    body: JSON.stringify({ images }),
+  })
+  let payload
+  try { payload = await response.json() } catch {
+    throw new Error('The screenshot scanner returned an unreadable response. Try again.')
+  }
+  const transactions = Array.isArray(payload?.transactions) ? payload.transactions : []
+  if (!transactions.length) {
+    throw new Error(payload?.error || 'No transactions were found in the screenshot.')
+  }
+  return transactions
+}
+
 export async function requestExtraction(text, request) {
   const { path, options } = extractionRequest(text)
   const response = await request(path, options)
@@ -103,6 +120,7 @@ export function createReviewDraft(extracted = {}, options = {}) {
     transactionDate: isDate(extracted.transactionDate) ? extracted.transactionDate : '',
     needsReview: Boolean(extracted.needsReview) || baseReasons.length > 0,
     reviewReasons: baseReasons,
+    selected: options.selected !== false,
     saved: false,
     saveError: '',
   }
@@ -124,7 +142,7 @@ export async function saveReviewBatch(drafts, saveOne, onProgress = () => {}) {
   let savedThisAttempt = 0
   for (let index = 0; index < next.length; index += 1) {
     const draft = next[index]
-    if (draft.saved) continue
+    if (draft.saved || draft.selected === false) continue
     const validationError = validateReviewDraft(draft)
     if (validationError) {
       next[index] = { ...draft, saveError: validationError }
@@ -151,6 +169,6 @@ export async function saveReviewBatch(drafts, saveOne, onProgress = () => {}) {
   return {
     drafts: next,
     savedThisAttempt,
-    remaining: next.filter((draft) => !draft.saved).length,
+    remaining: next.filter((draft) => !draft.saved && draft.selected !== false).length,
   }
 }

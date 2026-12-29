@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  BarChart3, ChevronLeft, ChevronRight, Download, LayoutDashboard,
+  BarChart3, Calendar, Check, ChevronLeft, ChevronRight, Download, ImagePlus, LayoutDashboard,
   Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, WalletCards,
   X, Pencil, Sparkles, LogOut,
 } from 'lucide-react'
@@ -10,10 +10,11 @@ import {
 } from 'recharts'
 import {
   applyExtraction, createExtractionGate, createReviewDraft, requestExtraction,
-  requestTranscription, saveReviewBatch, validateReviewDraft,
+  requestScreenshotScan, requestTranscription, saveReviewBatch, validateReviewDraft,
 } from './transactionExtraction.js'
 import { createHoldToTalkController, isAudioCaptureSupported } from './holdToTalk.js'
 import { createTransactionRevision } from './transactionRevision.js'
+import { createDataCache } from './dataCache.js'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
 const colors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--brand-strong)', 'var(--muted)']
@@ -43,6 +44,101 @@ const formatMoney = (paise, currency = 'INR') =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(paise / 100)
 const todayIso = () => new Date().toISOString().slice(0, 10)
 
+function toDateIso(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toISOString().slice(0, 10)
+}
+
+function isTodayDate(value) {
+  return toDateIso(value) === todayIso()
+}
+
+function formatHumanDate(value) {
+  const iso = toDateIso(value)
+  if (!iso) return ''
+  const date = new Date(`${iso}T00:00:00.000Z`)
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+function DatePillInput({ value, onChange, disabled = false, placeholder = 'Select date', ariaLabel = 'Date' }) {
+  const label = value ? formatHumanDate(value) : placeholder
+  const today = value && isTodayDate(value)
+  return (
+    <div className={`date-pill-wrap${value ? ' has-value' : ''}${disabled ? ' is-disabled' : ''}`}>
+      <Calendar size={14} aria-hidden="true" />
+      <span className={today ? 'date-today' : undefined}>{label}</span>
+      <input
+        type="date"
+        value={value || ''}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        aria-label={ariaLabel}
+      />
+    </div>
+  )
+}
+
+function InlineMicButton({ onTranscribed, disabled = false, label = 'Dictate into field' }) {
+  const [recording, setRecording] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [controller] = useState(() => createHoldToTalkController({
+    minDurationMs: 200,
+    onRecording: (active) => { if (!active) setRecording(false) },
+    onError: () => { setRecording(false); setBusy(false) },
+    onComplete: async (capture) => {
+      if (!capture?.blob) return
+      setBusy(true)
+      try {
+        const audioBase64 = await blobToBase64(capture.blob)
+        const result = await requestTranscription(audioBase64, capture.mimeType, (path, options) => api(path, {
+          ...options,
+          signal: AbortSignal.timeout(20000),
+        }))
+        if (result.transcript) onTranscribed?.(result.transcript)
+      } catch {
+        // Leave existing field value untouched if snippet fails.
+      } finally {
+        setBusy(false)
+      }
+    },
+  }))
+
+  useEffect(() => {
+    controller.activate()
+    return () => controller.cancel()
+  }, [controller])
+
+  if (!isAudioCaptureSupported()) return null
+
+  function toggle() {
+    if (disabled || busy) return
+    if (recording) {
+      controller.release()
+      setRecording(false)
+    } else {
+      setRecording(true)
+      const started = controller.press()
+      if (!started) setRecording(false)
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className={`inline-mic-btn${recording ? ' is-recording' : ''}${busy ? ' is-busy' : ''}`}
+      onClick={toggle}
+      disabled={disabled || busy}
+      aria-label={recording ? 'Stop dictation' : busy ? 'Transcribing…' : label}
+      aria-pressed={recording}
+      title={recording ? 'Tap to stop' : 'Tap to dictate'}
+    >
+      <Mic size={14} />
+    </button>
+  )
+}
+
 async function api(path, options = {}) {
   const response = await fetch(path, { credentials: 'include', ...options,
     headers: { 'Content-Type': 'application/json', ...options.headers } })
@@ -54,31 +150,75 @@ async function api(path, options = {}) {
   return response
 }
 
-function Login({ onLogin }) {
+function Login({ initialName = '', onLogin }) {
+  const [name, setName] = useState(initialName)
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   async function submit(event) {
     event.preventDefault()
+    const trimmedName = name.trim()
     setLoading(true); setError('')
     try {
-      await api('/api/auth', { method: 'POST', body: JSON.stringify({ password }) })
-      onLogin()
+      await api('/api/auth', { method: 'POST', body: JSON.stringify({ name: trimmedName, password }) })
+      if (trimmedName) localStorage.setItem('xpensivee-user-name', trimmedName)
+      onLogin(trimmedName)
     } catch (err) { setError(err.message === 'Incorrect password' ? err.message : 'Unable to sign in') }
     finally { setLoading(false) }
   }
   return (
     <main className="login-shell">
-      <form className="login-card" onSubmit={submit}>
+      <form className="login-card glass-surface" onSubmit={submit}>
         <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
         <h1>Xpensivee</h1>
         <p>Private expense tracker</p>
-        <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Application password" autoFocus />
+        <input
+          type="text"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Your name"
+          autoComplete="name"
+          autoFocus={!initialName}
+        />
+        <input
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder="Password"
+          autoComplete="current-password"
+          autoFocus={Boolean(initialName)}
+        />
         {error && <div className="error-text">{error}</div>}
-        <button className="primary-button" disabled={loading}>{loading ? 'Signing in...' : 'Open tracker'}</button>
+        <button className="primary-button" disabled={loading}>{loading ? 'Signing in…' : 'Open tracker'}</button>
       </form>
     </main>
   )
+}
+
+function SplashScreen({ exiting = false }) {
+  return (
+    <div className={`splash-screen${exiting ? ' is-exiting' : ''}`} role="status" aria-label="Loading Xpensivee">
+      <div className="splash-glow" aria-hidden="true" />
+      <div className="splash-center">
+        <div className="splash-logo-shell">
+          <span className="splash-specular-ring" aria-hidden="true" />
+          <div className="splash-logo">
+            <img src="/icon.svg" alt="" />
+          </div>
+        </div>
+        <strong className="splash-wordmark">Xpensivee</strong>
+        <div className="splash-progress-track" aria-hidden="true">
+          <span className="splash-progress-bar" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function formatRecordingTimer(seconds) {
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `${mins}:${String(secs).padStart(2, '0')}`
 }
 
 function EmptyState({ text = 'Your first entry will show up here.', onAction, actionLabel = 'Add transaction' }) {
@@ -112,7 +252,7 @@ function TransactionRow({ item, currency, onEdit, onDelete, isNew = false, index
       <div className={`category-dot ${item.type === 'income' ? 'income' : ''}`}>{item.category?.charAt(0) || 'O'}</div>
       <div className="transaction-main">
         <strong>{item.title}</strong>
-        <span>{item.category} · {new Date(item.transactionDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
+        <span>{item.category} · <span className={isTodayDate(item.transactionDate) ? 'date-today' : undefined}>{formatHumanDate(item.transactionDate)}</span></span>
       </div>
       <div className={`transaction-amount ${item.type}`}>
         {item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}
@@ -123,26 +263,35 @@ function TransactionRow({ item, currency, onEdit, onDelete, isNew = false, index
   )
 }
 
-function Dashboard({ currency, onEdit, onDelete, onAdd, revision, reducedMotion }) {
-  const [data, setData] = useState(null)
+function Dashboard({ currency, userName, onEdit, onDelete, onAdd, revision, dataCache, reducedMotion }) {
+  const cacheKey = 'dashboard'
+  const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
+  const data = cachedEntry?.data || null
   const [error, setError] = useState('')
   const [newIds, setNewIds] = useState(() => new Set())
-  const knownIdsRef = useRef(null)
+  const knownIdsRef = useRef(data?.recent ? new Set(data.recent.map((row) => row._id)) : null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   useEffect(() => {
-    const controller = new AbortController()
-    api('/api/dashboard', { signal: controller.signal }).then((response) => response.json()).then((nextData) => {
+    let active = true
+    if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
+    dataCache.fetchOnce(
+      cacheKey,
+      () => api('/api/dashboard').then((response) => response.json()),
+      { revision: revisionNumber },
+    ).then((nextData) => {
+      if (!active) return
       const nextIds = (nextData.recent || []).map((row) => row._id)
       if (knownIdsRef.current) {
         const added = nextIds.filter((id) => !knownIdsRef.current.has(id))
         if (added.length) setNewIds(new Set(added))
       }
       knownIdsRef.current = new Set(nextIds)
-      setData(nextData)
       setError('')
-    }).catch((err) => { if (err.name !== 'AbortError') setError(err.message) })
-    return () => controller.abort()
-  }, [revision, revisionNumber])
+    }).catch((err) => {
+      if (active && err.name !== 'AbortError') setError(err.message)
+    })
+    return () => { active = false }
+  }, [dataCache, revisionNumber])
   if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
   if (!data) return <PageSkeleton />
   const categorySpend = data.categoryRows.reduce((total, row) => total + row.amountPaise, 0)
@@ -153,7 +302,7 @@ function Dashboard({ currency, onEdit, onDelete, onAdd, revision, reducedMotion 
   return (
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}>
-        <div><p>Your money, at a glance</p><h1>Overview</h1></div>
+        <div><p>{userName ? `Hi, ${userName}` : 'Your money, at a glance'}</p><h1>Overview</h1></div>
       </header>
       {error && <div className="error-banner" role="alert">Could not refresh the latest totals. Showing the last saved view.</div>}
       <section className="balance-hero glass-surface reveal" style={{ '--stagger': '50ms' }} aria-label="Balance summary">
@@ -218,38 +367,45 @@ function Dashboard({ currency, onEdit, onDelete, onAdd, revision, reducedMotion 
   )
 }
 
-function Transactions({ currency, onEdit, onDelete, revision }) {
-  const [items, setItems] = useState([])
-  const [total, setTotal] = useState(0)
+function Transactions({ currency, onEdit, onDelete, revision, dataCache }) {
   const [pageState, setPageState] = useState(() => ({ page: 1, revision: revision.getSnapshot() }))
   const [filters, setFilters] = useState({ search: '', type: '', category: '', from: '', to: '' })
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [newIds, setNewIds] = useState(() => new Set())
-  const knownIdsRef = useRef(null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const page = pageState.revision === revisionNumber ? pageState.page : 1
+  const queryString = useMemo(() => new URLSearchParams({ page, limit: '20', ...filters }).toString(), [page, filters])
+  const cacheKey = `transactions:${queryString}`
+  const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
+  const items = cachedEntry?.data?.items || []
+  const total = cachedEntry?.data?.total || 0
+  const loading = !cachedEntry?.data
+  const [error, setError] = useState('')
+  const [newIds, setNewIds] = useState(() => new Set())
+  const knownIdsRef = useRef(cachedEntry?.data?.items ? new Set(cachedEntry.data.items.map((row) => row._id)) : null)
   useEffect(() => {
-    const controller = new AbortController()
-    const params = new URLSearchParams({ page, limit: '20', ...filters })
-    api(`/api/transactions?${params}`, { signal: controller.signal }).then((response) => response.json()).then((data) => {
+    let active = true
+    if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
+    dataCache.fetchOnce(
+      cacheKey,
+      () => api(`/api/transactions?${queryString}`).then((response) => response.json()),
+      { revision: revisionNumber },
+    ).then((data) => {
+      if (!active) return
       const nextIds = (data.items || []).map((row) => row._id)
       if (knownIdsRef.current) {
         const added = nextIds.filter((id) => !knownIdsRef.current.has(id))
         if (added.length) setNewIds(new Set(added))
       }
       knownIdsRef.current = new Set(nextIds)
-      setItems(data.items); setTotal(data.total)
       setError('')
-      setLoading(false)
-    }).catch((err) => { if (err.name !== 'AbortError') { setError(err.message); setLoading(false) } })
-    return () => controller.abort()
-  }, [page, filters, revisionNumber])
+    }).catch((err) => {
+      if (active && err.name !== 'AbortError') setError(err.message)
+    })
+    return () => { active = false }
+  }, [cacheKey, dataCache, queryString, revisionNumber])
   const pages = Math.max(1, Math.ceil(total / 20))
   function updateFilter(key, value) {
     knownIdsRef.current = null
     setNewIds(new Set())
-    setLoading(true)
     setPageState({ page: 1, revision: revisionNumber })
     setFilters((current) => ({ ...current, [key]: value }))
   }
@@ -260,8 +416,8 @@ function Transactions({ currency, onEdit, onDelete, revision }) {
         <label className="search-box"><Search size={17} /><input value={filters.search} onChange={(event) => updateFilter('search', event.target.value)} placeholder="Search transactions" /></label>
         <select value={filters.type} onChange={(event) => updateFilter('type', event.target.value)}><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
         <select value={filters.category} onChange={(event) => updateFilter('category', event.target.value)}><option value="">All categories</option>{categories.map((category) => <option key={category}>{category}</option>)}</select>
-        <input type="date" value={filters.from} onChange={(event) => updateFilter('from', event.target.value)} aria-label="From date" />
-        <input type="date" value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} aria-label="To date" />
+        <DatePillInput value={filters.from} onChange={(value) => updateFilter('from', value)} placeholder="From date" ariaLabel="From date" />
+        <DatePillInput value={filters.to} onChange={(value) => updateFilter('to', value)} placeholder="To date" ariaLabel="To date" />
       </section>
       {error && <div className="error-banner" role="alert">{error}</div>}
       <section className="transaction-list transaction-group reveal" style={{ '--stagger': '90ms' }}>
@@ -278,26 +434,35 @@ function Transactions({ currency, onEdit, onDelete, revision }) {
         )) : <EmptyState text="No transactions match these filters" />}
         {total > 0 && <div className="pagination">
           <span>{(page - 1) * 20 + 1}-{Math.min(page * 20, total)} of {total}</span>
-          <button className="icon-button" disabled={page === 1} onClick={() => { knownIdsRef.current = null; setLoading(true); setPageState({ page: page - 1, revision: revisionNumber }) }}><ChevronLeft size={18} /></button>
-          <button className="icon-button" disabled={page >= pages} onClick={() => { knownIdsRef.current = null; setLoading(true); setPageState({ page: page + 1, revision: revisionNumber }) }}><ChevronRight size={18} /></button>
+          <button className="icon-button" disabled={page === 1} onClick={() => { knownIdsRef.current = null; setPageState({ page: page - 1, revision: revisionNumber }) }}><ChevronLeft size={18} /></button>
+          <button className="icon-button" disabled={page >= pages} onClick={() => { knownIdsRef.current = null; setPageState({ page: page + 1, revision: revisionNumber }) }}><ChevronRight size={18} /></button>
         </div>}
       </section>
     </div>
   )
 }
 
-function Analytics({ currency, revision, reducedMotion }) {
-  const [data, setData] = useState(null)
+function Analytics({ currency, revision, dataCache, reducedMotion }) {
+  const cacheKey = 'analytics'
+  const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
+  const data = cachedEntry?.data || null
   const [error, setError] = useState('')
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   useEffect(() => {
-    const controller = new AbortController()
-    api('/api/analytics', { signal: controller.signal }).then((response) => response.json()).then((nextData) => {
-      setData(nextData)
+    let active = true
+    if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
+    dataCache.fetchOnce(
+      cacheKey,
+      () => api('/api/analytics').then((response) => response.json()),
+      { revision: revisionNumber },
+    ).then(() => {
+      if (!active) return
       setError('')
-    }).catch((err) => { if (err.name !== 'AbortError') setError(err.message) })
-    return () => controller.abort()
-  }, [revision, revisionNumber])
+    }).catch((err) => {
+      if (active && err.name !== 'AbortError') setError(err.message)
+    })
+    return () => { active = false }
+  }, [dataCache, revisionNumber])
   if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
   if (!data) return <PageSkeleton variant="analytics" />
   const daily = data.daily.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
@@ -367,11 +532,10 @@ function Settings({ currency, setCurrency, theme, setTheme, onLogout }) {
         <div className="settings-row"><div><strong>Currency</strong><span>Used throughout the application</span></div>
           <select value={currency} onChange={(event) => setCurrency(event.target.value)}><option value="INR">INR · ₹</option><option value="USD">USD · $</option><option value="EUR">EUR · €</option></select>
         </div>
-        <div className="settings-row"><div><strong>AI provider</strong><span>Groq or Gemini, configured by server environment</span></div><span className="status-pill">Server configured</span></div>
         <button className="settings-row settings-button" onClick={exportCsv}><div><strong>Export data</strong><span>Download all transactions as CSV</span></div><Download size={20} /></button>
         <button className="settings-row settings-button" onClick={onLogout}><div><strong>Lock application</strong><span>Clear the current session</span></div><LogOut size={20} /></button>
       </section>
-      <section className="app-info"><div className="brand-mark small"><WalletCards size={20} /></div><div><strong>Xpensivee</strong><span>Personal finance tracker · Mobile PWA</span></div></section>
+      <section className="app-info"><div className="brand-mark small"><img src="/icon.svg" alt="" /></div><div><strong>Xpensivee</strong><span>Personal finance tracker · Mobile PWA</span></div></section>
     </div>
   )
 }
@@ -389,17 +553,31 @@ function blobToBase64(blob) {
   })
 }
 
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error(`Could not read ${file.name || 'image'}.`))
+    reader.readAsDataURL(file)
+  })
+}
+
 function AddModal({ item, onClose, onSaved }) {
-  const [mode, setMode] = useState(item ? 'manual' : 'manual')
+  const [mode, setMode] = useState(item ? 'manual' : 'voice')
+  const [reviewSource, setReviewSource] = useState('voice')
   const [closing, setClosing] = useState(false)
   const voiceSupported = isAudioCaptureSupported()
   const [listening, setListening] = useState(false)
   const [voiceStage, setVoiceStage] = useState('idle')
   const [audioLevel, setAudioLevel] = useState(0)
+  const [audioBands, setAudioBands] = useState([0, 0, 0, 0, 0, 0, 0, 0, 0])
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [text, setText] = useState('')
   const [sourceTranscript, setSourceTranscript] = useState('')
   const [confidenceWarning, setConfidenceWarning] = useState('')
   const [pendingAudio, setPendingAudio] = useState(null)
+  const [scanFiles, setScanFiles] = useState([])
+  const [scanning, setScanning] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const extractionGate = useMemo(() => createExtractionGate(), [])
@@ -408,6 +586,7 @@ function AddModal({ item, onClose, onSaved }) {
   const [batchSaving, setBatchSaving] = useState(false)
   const activePointer = useRef(null)
   const closeTimerRef = useRef(null)
+  const scanInputRef = useRef(null)
 
   const requestClose = useCallback(() => {
     if (closing || batchSaving) return
@@ -433,6 +612,7 @@ function AddModal({ item, onClose, onSaved }) {
       }
     },
     onLevel: setAudioLevel,
+    onBands: setAudioBands,
     onError: (message) => {
       setError(message)
       if (message) setVoiceStage('idle')
@@ -464,6 +644,18 @@ function AddModal({ item, onClose, onSaved }) {
     voiceController.activate()
     return () => voiceController.cancel()
   }, [voiceController])
+
+  useEffect(() => {
+    if (!listening) return undefined
+    const started = Date.now()
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - started) / 1000))
+    }, 250)
+    return () => {
+      window.clearInterval(timer)
+      setElapsedSeconds(0)
+    }
+  }, [listening])
 
   function pressMicrophone(event) {
     if (!voiceSupported) return
@@ -514,7 +706,8 @@ function AddModal({ item, onClose, onSaved }) {
       }))
       setSourceTranscript(description)
       if (options.forceReview || extracted.length > 1) {
-        setDrafts(extracted.map((entry) => createReviewDraft(entry, { lowConfidence: options.lowConfidence })))
+        setReviewSource(options.reviewSource || 'voice')
+        setDrafts(extracted.map((entry) => createReviewDraft(entry, { lowConfidence: options.lowConfidence, selected: true })))
         setMode('review')
       } else {
         const transaction = extracted[0]
@@ -623,8 +816,51 @@ function AddModal({ item, onClose, onSaved }) {
     }
   }
 
+  async function handleScanSelection(event) {
+    const files = [...(event.target.files || [])].slice(0, 5)
+    event.target.value = ''
+    if (!files.length) return
+    setError('')
+    try {
+      const prepared = await Promise.all(files.map(async (file) => {
+        const dataUrl = await readFileAsDataUrl(file)
+        return { name: file.name, mimeType: file.type || 'image/png', dataUrl }
+      }))
+      setScanFiles(prepared)
+    } catch (err) {
+      setError(err.message || 'Could not load the selected screenshot.')
+    }
+  }
+
+  async function runScreenshotScan() {
+    if (!scanFiles.length || scanning) return
+    setScanning(true)
+    setError('')
+    setConfidenceWarning('')
+    setSourceTranscript('')
+    try {
+      const images = scanFiles.map((file) => ({ mimeType: file.mimeType, data: file.dataUrl }))
+      const extracted = await requestScreenshotScan(images, (path, options) => api(path, {
+        ...options,
+        signal: AbortSignal.timeout(28000),
+      }))
+      setReviewSource('scan')
+      setDrafts(extracted.map((entry) => createReviewDraft(entry, { selected: true })))
+      setMode('review')
+    } catch (err) {
+      const message = err.name === 'TimeoutError' || err.name === 'AbortError'
+        ? 'Scanning took too long. Try a smaller screenshot.'
+        : err.message === 'AUTH_REQUIRED'
+          ? 'Please sign in again.'
+          : err.message || 'Could not extract transactions from the screenshot.'
+      setError(message)
+    } finally {
+      setScanning(false)
+    }
+  }
+
   function addReviewDraft() {
-    setDrafts((current) => [...current, createReviewDraft({ category: 'Food & Dining', type: 'expense', transactionDate: todayIso() })])
+    setDrafts((current) => [...current, createReviewDraft({ category: 'Food & Dining', type: 'expense', transactionDate: todayIso() }, { selected: true })])
   }
 
   async function save(event) {
@@ -645,19 +881,91 @@ function AddModal({ item, onClose, onSaved }) {
     finally { saveGate.finish(); setLoading(false) }
   }
 
+  const selectedCount = drafts.filter((draft) => !draft.saved && draft.selected !== false).length
+
   return (
     <div className={`modal-backdrop${closing ? ' is-closing' : ''}`} role="dialog" aria-modal="true" onMouseDown={(event) => event.target === event.currentTarget && requestClose()}>
       <div className={`modal-card glass-surface${closing ? ' is-closing' : ''}`}>
-        <header className="modal-header"><div><p>{item ? 'Edit transaction' : 'New transaction'}</p><h2>{item ? 'Update details' : 'Add an entry'}</h2></div><button className="icon-button" onClick={requestClose} disabled={batchSaving} aria-label="Close modal"><X size={19} /></button></header>
-        {!item && <div className="entry-options">
-          <button className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')}><ReceiptText size={18} /><span>Manual</span></button>
-          <button className={mode === 'voice' ? 'active' : ''} onClick={() => setMode('voice')}><Mic size={18} /><span>Voice</span></button>
-          <button className={mode === 'text' ? 'active' : ''} onClick={() => setMode('text')}><Sparkles size={18} /><span>Text AI</span></button>
-        </div>}
+        <header className="modal-header">
+          <div>
+            <p>{item ? 'Edit transaction' : 'New transaction'}</p>
+            <h2>{item ? 'Update details' : mode === 'scan' ? 'Import screenshots' : mode === 'text' ? 'Paste text' : 'Add an entry'}</h2>
+          </div>
+          <div className="modal-header-actions">
+            {!item && (
+              <>
+                <button
+                  type="button"
+                  className={`modal-subtle-action${mode === 'scan' ? ' active' : ''}`}
+                  onClick={() => { setError(''); setMode(mode === 'scan' ? 'voice' : 'scan') }}
+                  title="Scan payment screenshot"
+                  aria-label="Scan payment screenshot"
+                >
+                  <ImagePlus size={16} />
+                  <span>Scan</span>
+                </button>
+                <button
+                  type="button"
+                  className={`modal-subtle-action${mode === 'text' ? ' active' : ''}`}
+                  onClick={() => { setError(''); setMode(mode === 'text' ? 'voice' : 'text') }}
+                  title="Paste text for AI extraction"
+                  aria-label="Paste text"
+                >
+                  <Sparkles size={15} />
+                  <span>Paste</span>
+                </button>
+              </>
+            )}
+            <button className="icon-button" onClick={requestClose} disabled={batchSaving || scanning} aria-label="Close modal"><X size={19} /></button>
+          </div>
+        </header>
+        {!item && (mode === 'voice' || mode === 'manual') && (
+          <div className="entry-options two-col">
+            <button className={mode === 'voice' ? 'active' : ''} onClick={() => { setError(''); setMode('voice') }}><Mic size={18} /><span>Voice</span></button>
+            <button className={mode === 'manual' ? 'active' : ''} onClick={() => { setError(''); setMode('manual') }}><ReceiptText size={18} /><span>Manual</span></button>
+          </div>
+        )}
         {error && <div className="error-text" role="alert" aria-live="polite">{error}</div>}
+        {mode === 'scan' && (
+          <div className="scan-entry">
+            <input
+              ref={scanInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              hidden
+              onChange={handleScanSelection}
+            />
+            <button type="button" className="scan-dropzone" onClick={() => scanInputRef.current?.click()} disabled={scanning}>
+              <ImagePlus size={28} />
+              <strong>{scanFiles.length ? 'Add or replace screenshots' : 'Upload payment screenshots'}</strong>
+              <span>GPay, PhonePe, Paytm, or bank history · up to 5 images</span>
+            </button>
+            {scanFiles.length > 0 && (
+              <div className="scan-thumbs">
+                {scanFiles.map((file, index) => (
+                  <div className="scan-thumb" key={`${file.name}-${index}`}>
+                    <img src={file.dataUrl} alt={file.name} />
+                    <button
+                      type="button"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => setScanFiles((current) => current.filter((_, idx) => idx !== index))}
+                      disabled={scanning}
+                    ><X size={13} /></button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <button type="button" className="primary-button" onClick={runScreenshotScan} disabled={!scanFiles.length || scanning} aria-busy={scanning}>
+              <Sparkles size={16} />{scanning ? 'Scanning screenshots…' : `Scan ${scanFiles.length || ''} screenshot${scanFiles.length === 1 ? '' : 's'}`}
+            </button>
+            <button type="button" className="text-link-button" onClick={() => setMode('voice')} disabled={scanning}>Back to Voice</button>
+          </div>
+        )}
         {mode === 'voice' && (
           <div className="voice-entry">
-            <div className={`voice-ring${listening ? ' listening' : ''}`} style={{ '--audio-level': audioLevel.toFixed(3) }}>
+            <div className={`voice-ring${listening ? ' listening' : ''}${voiceStage === 'transcribing' || voiceStage === 'extracting' ? ' processing' : ''}`} style={{ '--audio-level': audioLevel.toFixed(3) }}>
+              <span className="voice-ring-outer" aria-hidden="true" />
               <button
                 className={`voice-button ${listening ? 'listening' : ''}`}
                 onPointerDown={pressMicrophone}
@@ -673,22 +981,36 @@ function AddModal({ item, onClose, onSaved }) {
                 disabled={!voiceSupported || loading}
               ><Mic size={28} /></button>
             </div>
-            <div className={`voice-waveform${listening ? ' active' : ''}`} aria-hidden="true">
-              {[0.55, 0.85, 1, 0.8, 0.5].map((weight, index) => (
-                <span key={index} style={{ transform: `scaleY(${listening ? Math.max(0.22, Math.min(1, audioLevel * weight * 1.4 + 0.18)) : 0.22})` }} />
+            <div
+              className={`voice-waveform nine-bar${listening ? ' active' : ''}${voiceStage === 'transcribing' || voiceStage === 'extracting' ? ' processing' : ''}`}
+              aria-hidden="true"
+            >
+              {audioBands.map((band, index) => (
+                <span
+                  key={index}
+                  style={{
+                    '--bar-index': index,
+                    transform: listening
+                      ? `scaleY(${Math.max(0.22, Math.min(1, band * 1.15 + 0.16)).toFixed(3)})`
+                      : undefined,
+                  }}
+                />
               ))}
             </div>
-            <strong>
-              {voiceStage === 'transcribing'
-                ? 'Processing audio…'
-                : voiceStage === 'extracting'
-                  ? 'Extracting transaction…'
-                  : listening
-                    ? 'Listening… release to process'
-                    : voiceSupported
-                      ? 'Hold to speak'
-                      : 'Voice unavailable'}
-            </strong>
+            <div className="voice-status-line">
+              <strong>
+                {voiceStage === 'transcribing'
+                  ? 'Processing audio…'
+                  : voiceStage === 'extracting'
+                    ? 'Extracting transaction…'
+                    : listening
+                      ? 'Listening… release to process'
+                      : voiceSupported
+                        ? 'Hold to speak'
+                        : 'Voice unavailable'}
+              </strong>
+              {listening && <span className="voice-timer" aria-live="off">{formatRecordingTimer(elapsedSeconds)}</span>}
+            </div>
             <span className="voice-hint">
               {voiceSupported
                 ? 'Silent capture · Indian English & Hinglish supported'
@@ -705,57 +1027,101 @@ function AddModal({ item, onClose, onSaved }) {
         {mode === 'text' && (
           <div className="ai-entry">
             <textarea value={text} onChange={(event) => { setText(event.target.value); setError('') }} placeholder="Paid 500 rupees to Rahul for movie tickets yesterday" />
-            <button className="secondary-button" onClick={() => extractText(text)} disabled={loading} aria-busy={loading}><Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Extract transaction'}</button>
+            <button className="primary-button" onClick={() => extractText(text, { forceReview: true, reviewSource: 'text' })} disabled={loading} aria-busy={loading}><Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Extract transaction'}</button>
+            <button type="button" className="text-link-button" onClick={() => setMode('voice')} disabled={loading}>Back to Voice</button>
           </div>
         )}
         {mode === 'review' && (
           <section className="voice-review" aria-label="Review extracted transactions">
             <header className="voice-review-head">
-              <div><h3>Detected {drafts.length} transaction{drafts.length === 1 ? '' : 's'}</h3><p>Review each entry before saving.</p></div>
-              <strong>Total expenses <span>{formatMoney(drafts.reduce((sum, draft) => draft.type === 'expense' && Number.isFinite(Number(draft.amount)) && Number(draft.amount) > 0 ? sum + Number(draft.amount) * 100 : sum, 0))}</span></strong>
+              <div>
+                <h3>{drafts.length} transaction{drafts.length === 1 ? '' : 's'} found</h3>
+                <p>Total expenses: <strong>{formatMoney(drafts.reduce((sum, draft) => draft.selected !== false && draft.type === 'expense' && Number.isFinite(Number(draft.amount)) && Number(draft.amount) > 0 ? sum + Number(draft.amount) * 100 : sum, 0))}</strong></p>
+              </div>
+              <button type="button" className="review-add-pill" onClick={addReviewDraft} disabled={batchSaving} title="Add another transaction">
+                <Plus size={14} /><span>Add another</span>
+              </button>
             </header>
             {confidenceWarning && <div className="confidence-banner" role="alert">{confidenceWarning}</div>}
             {sourceTranscript && <details className="source-transcript" open><summary>Transcript</summary><p>{sourceTranscript}</p></details>}
             <div className="voice-review-list">
-              {drafts.map((draft, index) => (
-                <article className={`voice-review-item ${draft.saved ? 'saved' : ''} ${draft.needsReview && !draft.saved ? 'needs-review' : ''}`} key={draft.id}>
+              {drafts.map((draft, index) => {
+                const isSelected = draft.selected !== false
+                return (
+                <article className={`voice-review-item ${draft.saved ? 'saved' : ''} ${!isSelected ? 'is-unchecked' : ''} ${draft.needsReview && !draft.saved && isSelected ? 'needs-review' : ''}`} key={draft.id}>
                   <div className="voice-review-item-head">
+                    {!draft.saved && (
+                      <button
+                        type="button"
+                        className={`review-check${isSelected ? ' is-checked' : ''}`}
+                        onClick={() => updateDraft(draft.id, 'selected', !isSelected)}
+                        aria-label={isSelected ? `Deselect transaction ${index + 1}` : `Select transaction ${index + 1}`}
+                        aria-pressed={isSelected}
+                        disabled={batchSaving}
+                      >
+                        {isSelected && <Check size={13} strokeWidth={3} />}
+                      </button>
+                    )}
                     <strong>Transaction {index + 1}</strong>
                     {draft.saved ? <span className="review-saved">Saved</span> : <>
-                      {draft.needsReview && <span className="review-needed">Check details</span>}
+                      {draft.needsReview && isSelected && <span className="review-needed">Check details</span>}
                       <button type="button" className="icon-button" aria-label={`Remove transaction ${index + 1}`} onClick={() => setDrafts((current) => current.filter((item) => item.id !== draft.id))}><Trash2 size={16} /></button>
                     </>}
                   </div>
                   <div className="voice-review-grid">
-                    <label className={!draft.title.trim() || draft.reviewReasons?.includes('title') ? 'field-uncertain' : ''}><span>Description</span><input value={draft.title} onChange={(event) => updateDraft(draft.id, 'title', event.target.value)} placeholder="Transaction title" disabled={draft.saved || batchSaving} /></label>
-                    <label className={!draft.amount || draft.reviewReasons?.includes('amount') || draft.reviewReasons?.includes('transcript') ? 'field-uncertain' : ''}><span>Amount (₹)</span><input inputMode="decimal" value={draft.amount} onChange={(event) => updateDraft(draft.id, 'amount', event.target.value)} placeholder="0.00" disabled={draft.saved || batchSaving} /></label>
-                    <label className={!draft.type || draft.reviewReasons?.includes('type') ? 'field-uncertain' : ''}><span>Type</span><select value={draft.type} onChange={(event) => updateDraft(draft.id, 'type', event.target.value)} disabled={draft.saved || batchSaving}><option value="">Choose type</option><option value="expense">Expense</option><option value="income">Income</option></select></label>
-                    <label className={!draft.transactionDate || draft.reviewReasons?.includes('date') ? 'field-uncertain' : ''}><span>Date</span><input type="date" value={draft.transactionDate} onChange={(event) => updateDraft(draft.id, 'transactionDate', event.target.value)} disabled={draft.saved || batchSaving} /></label>
-                    <label><span>Category</span><select value={draft.category} onChange={(event) => updateDraft(draft.id, 'category', event.target.value)} disabled={draft.saved || batchSaving}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
-                    <label className="review-description"><span>Notes / payment method</span><input value={draft.description} onChange={(event) => updateDraft(draft.id, 'description', event.target.value)} placeholder="Optional" disabled={draft.saved || batchSaving} /></label>
+                    <label className={isSelected && (!draft.title.trim() || draft.reviewReasons?.includes('title')) ? 'field-uncertain' : ''}>
+                      <span>Description</span>
+                      <div className="input-with-mic">
+                        <input value={draft.title} onChange={(event) => updateDraft(draft.id, 'title', event.target.value)} placeholder="Transaction title" disabled={draft.saved || batchSaving || !isSelected} />
+                        {!draft.saved && isSelected && <InlineMicButton label="Dictate description" onTranscribed={(snippet) => updateDraft(draft.id, 'title', snippet)} disabled={batchSaving} />}
+                      </div>
+                    </label>
+                    <label className={isSelected && (!draft.amount || draft.reviewReasons?.includes('amount') || draft.reviewReasons?.includes('transcript')) ? 'field-uncertain' : ''}><span>Amount (₹)</span><input inputMode="decimal" value={draft.amount} onChange={(event) => updateDraft(draft.id, 'amount', event.target.value)} placeholder="0.00" disabled={draft.saved || batchSaving || !isSelected} /></label>
+                    <label className={isSelected && (!draft.type || draft.reviewReasons?.includes('type')) ? 'field-uncertain' : ''}><span>Type</span><select value={draft.type} onChange={(event) => updateDraft(draft.id, 'type', event.target.value)} disabled={draft.saved || batchSaving || !isSelected}><option value="">Choose type</option><option value="expense">Expense</option><option value="income">Income</option></select></label>
+                    <label className={isSelected && (!draft.transactionDate || draft.reviewReasons?.includes('date')) ? 'field-uncertain' : ''}><span>Date</span><DatePillInput value={draft.transactionDate} onChange={(value) => updateDraft(draft.id, 'transactionDate', value)} disabled={draft.saved || batchSaving || !isSelected} /></label>
+                    <label><span>Category</span><select value={draft.category} onChange={(event) => updateDraft(draft.id, 'category', event.target.value)} disabled={draft.saved || batchSaving || !isSelected}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+                    <label className="review-description">
+                      <span>Notes / payment method</span>
+                      <div className="input-with-mic">
+                        <input value={draft.description} onChange={(event) => updateDraft(draft.id, 'description', event.target.value)} placeholder="Optional" disabled={draft.saved || batchSaving || !isSelected} />
+                        {!draft.saved && isSelected && <InlineMicButton label="Dictate note" onTranscribed={(snippet) => updateDraft(draft.id, 'description', draft.description ? `${draft.description} ${snippet}` : snippet)} disabled={batchSaving} />}
+                      </div>
+                    </label>
                   </div>
                   {draft.saveError && <p className="review-row-error" role="alert">{draft.saveError}</p>}
                 </article>
-              ))}
+                )
+              })}
             </div>
-            <button type="button" className="secondary-button review-add" onClick={addReviewDraft} disabled={batchSaving}><Plus size={16} />Add another transaction</button>
-            <button type="button" className="primary-button" onClick={saveBatch} disabled={batchSaving || !drafts.length} aria-busy={batchSaving}>
-              {batchSaving ? 'Saving transactions…' : 'Save valid transactions'}
+            <button type="button" className="primary-button" onClick={saveBatch} disabled={batchSaving || !selectedCount} aria-busy={batchSaving}>
+              {batchSaving ? 'Saving…' : reviewSource === 'scan' ? `Import Selected (${selectedCount})` : `Save${selectedCount > 1 ? ` (${selectedCount})` : ''}`}
             </button>
           </section>
         )}
-        {(mode === 'manual' || preview.title || preview.amount) && (
+        {mode === 'manual' && (
           <form className="transaction-form" onSubmit={save}>
             {sourceTranscript && <details className="source-transcript" open><summary>Transcript</summary><p>{sourceTranscript}</p></details>}
             <div className="type-toggle"><button type="button" className={preview.type === 'expense' ? 'active expense' : ''} onClick={() => update('type', 'expense')}>Expense</button><button type="button" className={preview.type === 'income' ? 'active income' : ''} onClick={() => update('type', 'income')}>Income</button></div>
             <label className="amount-field"><span>Amount</span><div><b>₹</b><input inputMode="decimal" value={preview.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" /></div></label>
             <div className="form-grid">
-              <label><span>Title</span><input value={preview.title} onChange={(event) => update('title', event.target.value)} placeholder="Lunch, salary..." /></label>
+              <label>
+                <span>Description</span>
+                <div className="input-with-mic">
+                  <input value={preview.title} onChange={(event) => update('title', event.target.value)} placeholder="Lunch, salary..." />
+                  <InlineMicButton label="Dictate description" onTranscribed={(snippet) => update('title', snippet)} />
+                </div>
+              </label>
               <label><span>Category</span><select value={preview.category} onChange={(event) => update('category', event.target.value)}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
-              <label><span>Date</span><input type="date" value={preview.transactionDate} onChange={(event) => update('transactionDate', event.target.value)} /></label>
-              <label><span>Description</span><input value={preview.description} onChange={(event) => update('description', event.target.value)} placeholder="Optional note" /></label>
+              <label><span>Date</span><DatePillInput value={preview.transactionDate} onChange={(value) => update('transactionDate', value)} /></label>
+              <label>
+                <span>Notes</span>
+                <div className="input-with-mic">
+                  <input value={preview.description} onChange={(event) => update('description', event.target.value)} placeholder="Optional note" />
+                  <InlineMicButton label="Dictate note" onTranscribed={(snippet) => update('description', preview.description ? `${preview.description} ${snippet}` : snippet)} />
+                </div>
+              </label>
             </div>
-            <button className="primary-button" disabled={loading}>{loading ? 'Saving...' : item ? 'Save changes' : 'Add transaction'}</button>
+            <button className="primary-button" disabled={loading}>{loading ? 'Saving…' : item ? 'Save changes' : 'Save transaction'}</button>
           </form>
         )}
       </div>
@@ -763,7 +1129,7 @@ function AddModal({ item, onClose, onSaved }) {
   )
 }
 
-function TopNavPill({ view, onNavigate, onAdd, onLogout }) {
+function TopNavPill({ view, onNavigate, onAdd }) {
   const tabsRef = useRef(null)
   const tabRefs = useRef({})
   const [pill, setPill] = useState({ left: 0, width: 0, ready: false })
@@ -820,9 +1186,6 @@ function TopNavPill({ view, onNavigate, onAdd, onLogout }) {
           ))}
         </nav>
         <div className="top-nav-actions">
-          <button type="button" className="top-nav-lock" onClick={onLogout} aria-label="Lock app" title="Lock app">
-            <LogOut size={16} />
-          </button>
           <button type="button" className="top-nav-add" onClick={onAdd} aria-label="Add transaction">
             <Plus size={16} strokeWidth={2.6} />
             <span>Add</span>
@@ -878,10 +1241,14 @@ function MobileDock({ view, onNavigate, onAdd }) {
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false)
   const [authChecked, setAuthChecked] = useState(false)
+  const [showSplash, setShowSplash] = useState(true)
+  const [splashExiting, setSplashExiting] = useState(false)
   const [view, setView] = useState('dashboard')
   const [modal, setModal] = useState(null)
   const [revision] = useState(createTransactionRevision)
+  const [dataCache] = useState(() => createDataCache({ staleTimeMs: 30_000 }))
   const [toast, setToast] = useState(null)
+  const [userName, setUserName] = useState(() => localStorage.getItem('xpensivee-user-name') || '')
   const [currency, setCurrency] = useState(() => localStorage.getItem('xpensivee-currency') || 'INR')
   const [theme, setTheme] = useState(() => localStorage.getItem('xpensivee-theme') || 'dark')
   const reducedMotion = usePrefersReducedMotion()
@@ -899,15 +1266,27 @@ export default function App() {
   }, [theme])
   useEffect(() => { localStorage.setItem('xpensivee-currency', currency) }, [currency])
   useEffect(() => {
+    let timer
     api('/api/auth').then((response) => response.json()).then((data) => setAuthenticated(Boolean(data.authenticated)))
       .catch((error) => setAuthenticated(error.message === 'developmentMode'))
-      .finally(() => setAuthChecked(true))
+      .finally(() => {
+        setAuthChecked(true)
+        const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        if (reduced) {
+          setShowSplash(false)
+        } else {
+          setSplashExiting(true)
+          timer = window.setTimeout(() => setShowSplash(false), 260)
+        }
+      })
+    return () => { if (timer) window.clearTimeout(timer) }
   }, [])
 
   async function confirmDelete(item) {
     if (!window.confirm(`Delete "${item.title}"?`)) return
     try {
       await api(`/api/transactions?id=${item._id}`, { method: 'DELETE' })
+      dataCache.invalidateAll()
       revision.invalidate()
       setToast({ message: 'Transaction removed', kind: 'success' })
     } catch (error) {
@@ -917,31 +1296,41 @@ export default function App() {
 
   function saved({ count = 0, updated = false, close = true } = {}) {
     if (close) setModal(null)
-    if (count > 0 || updated) revision.invalidate()
+    if (count > 0 || updated) {
+      dataCache.invalidateAll()
+      revision.invalidate()
+    }
     if (updated) setToast({ message: 'Transaction updated', kind: 'success' })
     else if (count === 1) setToast({ message: 'Transaction added', kind: 'success' })
     else if (count > 1) setToast({ message: `${count} transactions added`, kind: 'success' })
   }
   async function logout() {
     try { await api('/api/logout', { method: 'POST' }) } catch {}
+    dataCache.clear()
     setAuthenticated(false)
   }
-  if (!authChecked) return <main className="login-shell"><div className="loading">Opening Xpensivee...</div></main>
-  if (!authenticated) return <Login onLogin={() => setAuthenticated(true)} />
+  if (!authChecked) return <SplashScreen />
+  if (!authenticated) return (
+    <>
+      <Login initialName={userName} onLogin={(nextName) => { if (nextName) setUserName(nextName); setAuthenticated(true) }} />
+      {showSplash && <SplashScreen exiting={splashExiting} />}
+    </>
+  )
 
   return (
     <div className="app-shell">
+      {showSplash && <SplashScreen exiting={splashExiting} />}
       <div className="ambient-glow" aria-hidden="true">
         <span className="glow-orb orb-emerald" />
         <span className="glow-orb orb-slate" />
         <span className="glow-orb orb-indigo" />
       </div>
-      <TopNavPill view={view} onNavigate={setView} onAdd={() => setModal({})} onLogout={logout} />
+      <TopNavPill view={view} onNavigate={setView} onAdd={() => setModal({})} />
       <main className="main-content">
         <div key={view} className="page-transition">
-          {view === 'dashboard' && <Dashboard currency={currency} revision={revision} reducedMotion={reducedMotion} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
-          {view === 'transactions' && <Transactions currency={currency} revision={revision} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
-          {view === 'analytics' && <Analytics currency={currency} revision={revision} reducedMotion={reducedMotion} />}
+          {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+          {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+          {view === 'analytics' && <Analytics currency={currency} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} />}
           {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} onLogout={logout} />}
         </div>
       </main>

@@ -52,6 +52,7 @@ export function createHoldToTalkController({
   AudioContextImpl = globalThis.AudioContext || globalThis.webkitAudioContext,
   onRecording,
   onLevel,
+  onBands,
   onError,
   onComplete,
   now = () => Date.now(),
@@ -91,10 +92,11 @@ export function createHoldToTalkController({
     }
     analyser = null
     onLevel?.(0)
+    onBands?.([0, 0, 0, 0, 0, 0, 0, 0, 0])
   }
 
   function startLevelMeter(activeStream) {
-    if (!AudioContextImpl || !onLevel) return
+    if (!AudioContextImpl || (!onLevel && !onBands)) return
     try {
       const ctx = new AudioContextImpl()
       const source = ctx.createMediaStreamSource(activeStream)
@@ -105,6 +107,7 @@ export function createHoldToTalkController({
       audioContext = ctx
       analyser = node
       const data = new Uint8Array(node.frequencyBinCount)
+      const symmetricalOrder = [4, 3, 2, 1, 0, 1, 2, 3, 4]
 
       const tick = () => {
         if (!analyser || disposed || !held) return
@@ -112,8 +115,18 @@ export function createHoldToTalkController({
         let sum = 0
         for (let i = 0; i < data.length; i += 1) sum += data[i]
         const avg = sum / Math.max(1, data.length)
-        const normalized = Math.min(1, avg / 95)
-        onLevel(normalized)
+        const normalized = Math.min(1, avg / 90)
+        onLevel?.(normalized)
+        if (onBands) {
+          // Sample 5 speech-focused bins (roughly low-mid vocal range) and mirror into 9 symmetrical bars.
+          const core = [0, 1, 2, 3, 4].map((band) => {
+            const start = 2 + band * 4
+            let bandSum = 0
+            for (let j = start; j < start + 4 && j < data.length; j += 1) bandSum += data[j]
+            return Math.min(1, (bandSum / 4) / 145)
+          })
+          onBands(symmetricalOrder.map((idx) => core[idx]))
+        }
         meterFrame = requestFrame(tick)
       }
       meterFrame = requestFrame(tick)
