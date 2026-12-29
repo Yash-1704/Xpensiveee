@@ -102,8 +102,8 @@ const necessityOptions = [
 
 function NecessitySelector({ value = 'useful', onChange, disabled = false }) {
   return <div className="necessity-selector" role="group" aria-label="Spending necessity">
-    {necessityOptions.map((option) => <button type="button" key={option.id} className={`necessity-choice necessity-${option.id}${value === option.id ? ' is-active' : ''}`} onClick={() => onChange(option.id)} disabled={disabled} aria-pressed={value === option.id}>
-      <i aria-hidden="true" />{option.label}
+    {necessityOptions.map((option) => <button type="button" key={option.id} className={`necessity-choice necessity-${option.id}${value === option.id ? ' is-active' : ''}`} onClick={() => onChange(option.id)} disabled={disabled} aria-label={option.label} title={option.label} aria-pressed={value === option.id}>
+      <i aria-hidden="true" />
     </button>)}
   </div>
 }
@@ -1721,21 +1721,21 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
         {mode === 'manual' && (
           <form className="transaction-form" onSubmit={save}>
             {sourceTranscript && <details className="source-transcript" open><summary>Transcript</summary><p>{sourceTranscript}</p></details>}
-            <div className="type-toggle"><button type="button" className={preview.type === 'expense' ? 'active expense' : ''} onClick={() => update('type', 'expense')}>Expense</button><button type="button" className={preview.type === 'income' ? 'active income' : ''} onClick={() => update('type', 'income')}>Income</button></div>
-            <label className="amount-field"><span>Amount</span><div><b>₹</b><input inputMode="decimal" value={preview.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" /></div></label>
             <div className="form-grid">
-              <label>
+              <label className="description-field">
                 <span>Description</span>
                 <div className="input-with-mic">
                   <input value={preview.title} onChange={(event) => update('title', event.target.value)} placeholder="Lunch, salary..." />
                   <InlineMicButton label="Dictate description" onStart={() => update('title', '')} onTranscribed={(snippet) => update('title', snippet)} />
                 </div>
               </label>
+              <label className="amount-field"><span>Amount (₹)</span><div><input inputMode="decimal" value={preview.amount} onChange={(event) => update('amount', event.target.value)} placeholder="0.00" /></div></label>
+              <label><span>Type</span><select value={preview.type} onChange={(event) => update('type', event.target.value)}><option value="expense">Expense</option><option value="income">Income</option></select></label>
+              <label><span>Date</span><DatePillInput value={preview.transactionDate} onChange={(value) => update('transactionDate', value)} /></label>
               <label><span>Category</span><select value={preview.category} onChange={(event) => update('category', event.target.value)}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
               <label className="form-necessity-field"><span>Necessity</span><NecessitySelector value={preview.necessity} onChange={(value) => update('necessity', value)} /></label>
-              <label><span>Date</span><DatePillInput value={preview.transactionDate} onChange={(value) => update('transactionDate', value)} /></label>
-              <label>
-                <span>Notes</span>
+              <label className="notes-field">
+                <span>Notes / payment method</span>
                 <div className="input-with-mic">
                   <input value={preview.description} onChange={(event) => update('description', event.target.value)} placeholder="Optional note" />
                   <InlineMicButton label="Dictate note" onStart={() => update('description', '')} onTranscribed={(snippet) => update('description', snippet)} />
