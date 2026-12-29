@@ -1204,7 +1204,7 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
   border-bottom: 0;
 }
 .transaction-group {
-  overflow: hidden;
+  overflow: clip;
   border: 1px solid var(--border);
   border-radius: 24px;
   background: color-mix(in srgb, var(--panel) 86%, transparent);
@@ -2656,7 +2656,7 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 /* Swipe-to-Edit (right) & Swipe-to-Delete (left) on Transaction Rows */
 .swipe-row {
   position: relative;
-  overflow: hidden;
+  overflow: clip;
   border-bottom: 1px solid var(--border);
 }
 .swipe-row:last-child {
@@ -2818,7 +2818,7 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 .owes-person-title { display: flex; align-items: center; gap: 8px; }
 .owes-rename-icon { display: inline-grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--border); border-radius: 50%; background: var(--panel-2); color: var(--muted); }
 .owes-detail-header .owes-inline-edit { margin-top: 8px; }
-.modal-backdrop, .sheet-panel, .transaction-list { overscroll-behavior: contain; }
+.modal-backdrop, .sheet-panel { overscroll-behavior: contain; }
 .category-month-nav button {
   display: grid;
   width: 26px;
@@ -2907,7 +2907,7 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
   transform: scale(.96);
 }
 .transaction-bundle {
-  overflow: hidden;
+  overflow: clip;
   margin: 8px 0;
   border: 1px solid color-mix(in srgb, var(--brand-strong) 18%, var(--border));
   border-radius: 16px;
@@ -2936,7 +2936,7 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 .transaction-bundle.is-expanded .bundle-chevron { transform: rotate(90deg); }
 .bundle-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 240ms ease, opacity 180ms ease; }
 .transaction-bundle.is-expanded .bundle-body { grid-template-rows: 1fr; opacity: 1; }
-.bundle-children { min-height: 0; overflow: hidden; margin: 0 14px 0 31px; padding-left: 12px; border-left: 1px solid color-mix(in srgb, var(--brand-strong) 35%, transparent); }
+.bundle-children { min-height: 0; overflow: clip; margin: 0 14px 0 31px; padding-left: 12px; border-left: 1px solid color-mix(in srgb, var(--brand-strong) 35%, transparent); }
 .bundle-children .transaction-row { border-radius: 10px; }
 .bundle-ungroup { justify-self: end; margin: 0 16px 10px; padding: 4px 8px; border: 0; color: var(--muted); background: transparent; font-size: 11px; cursor: pointer; }
 .lending-row { border: 1px dashed color-mix(in srgb, #2dd4bf 42%, var(--border)); background: color-mix(in srgb, #2dd4bf 6%, var(--panel)); }
@@ -2973,7 +2973,7 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 .transaction-bundle.is-expanded .bundle-chevron { transform: rotate(90deg); }
 .bundle-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 240ms ease, opacity 180ms ease; }
 .transaction-bundle.is-expanded .bundle-body { grid-template-rows: 1fr; opacity: 1; }
-.bundle-children { min-height: 0; overflow: hidden; margin: 0 18px 0 60px; padding-left: 0; border-left: 1px solid var(--border); }
+.bundle-children { min-height: 0; overflow: clip; margin: 0 18px 0 60px; padding-left: 0; border-left: 1px solid var(--border); }
 .bundle-children .transaction-row { padding-left: 12px; border-bottom: 1px solid var(--border); background: transparent; }
 .bundle-children .transaction-row:last-child { border-bottom: 0; }
 .bundle-ungroup { justify-self: end; margin: 3px 18px 6px 60px; padding: 4px 0; border: 0; color: var(--muted); background: transparent; font-size: 10px; cursor: pointer; }
@@ -3042,9 +3042,9 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 }
 
 /* The accordion has one grid item so its closed state has no implicit row. */
-.bundle-body { grid-template-rows: minmax(0, 0fr); min-height: 0; overflow: hidden; margin: 0; padding: 0; border: 0; gap: 0; }
+.bundle-body { grid-template-rows: minmax(0, 0fr); min-height: 0; overflow: clip; margin: 0; padding: 0; border: 0; gap: 0; }
 .transaction-bundle.is-expanded .bundle-body { grid-template-rows: minmax(0, 1fr); }
-.bundle-content { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; overflow: hidden; gap: 0; margin: 0; padding: 0; border: 0; }
+.bundle-content { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; overflow: clip; gap: 0; margin: 0; padding: 0; border: 0; }
 
 .group-all-control { display: grid; gap: 0; margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: color-mix(in srgb, var(--panel-2) 58%, transparent); }
 .group-all-toggle { display: inline-flex; width: fit-content; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 650; cursor: pointer; }
@@ -3088,7 +3088,7 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 }
 
 .swipe-row { overflow: clip; touch-action: pan-y; }
-.bundle-header { position: relative; overflow: hidden; }
+.bundle-header { position: relative; overflow: clip; }
 .bundle-header.necessity-essential::before, .bundle-header.necessity-useful::before, .bundle-header.necessity-avoidable::before { position: absolute; top: 12px; bottom: 12px; left: 0; width: 3px; border-radius: 0 3px 3px 0; content: ''; pointer-events: none; }
 .bundle-header.necessity-essential::before { background: color-mix(in srgb, #34d399 48%, transparent); }
 .bundle-header.necessity-useful::before { background: color-mix(in srgb, #fbbf24 48%, transparent); }
