@@ -462,6 +462,15 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
     return () => { active = false }
   }, [api, dataCache, revisionNumber])
 
+  useEffect(() => {
+    if (!actionPerson) return undefined
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setActionPerson(null)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [actionPerson])
+
   function refresh(message) {
     dataCache.invalidateAll()
     revision.invalidate()
@@ -716,12 +725,12 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
         </div>
       </section>
 
-      {actionPerson && <div className="person-actions-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setActionPerson(null) }}>
+      {actionPerson && <div className="person-actions-backdrop" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) setActionPerson(null) }}>
         <section className="person-actions-sheet glass-surface" role="dialog" aria-modal="true" aria-labelledby="person-actions-title">
-          <div className="person-actions-heading"><div><h2 id="person-actions-title">{actionPerson.name}</h2><p>{actionPerson.openCount > 0 ? `${actionPerson.openCount} open · ${netLabel(actionPerson.netPaise, currency)}` : 'All settled'}</p></div><button type="button" className="icon-button" aria-label="Close actions" onClick={() => setActionPerson(null)}><X size={17} /></button></div>
+          <div className="person-actions-handle" aria-hidden="true" />
+          <div className="person-actions-heading"><div><h2 id="person-actions-title">{actionPerson.name}</h2><p>{actionPerson.openCount > 0 ? `${actionPerson.openCount} open · ${netLabel(actionPerson.netPaise, currency)}` : 'All settled'}</p></div></div>
           {actionPerson.openCount > 0 && <button type="button" className="person-action-button" onClick={() => { const person = actionPerson; setActionPerson(null); void settlePerson(person) }}><CheckCircle2 size={17} /><span>Settle up</span></button>}
           <button type="button" className="person-action-button is-destructive" onClick={() => void deletePerson(actionPerson)}><Trash2 size={17} /><span>Delete person</span></button>
-          <button type="button" className="person-action-button is-cancel" onClick={() => setActionPerson(null)}>Cancel</button>
         </section>
       </div>}
 
