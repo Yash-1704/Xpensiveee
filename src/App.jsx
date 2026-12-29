@@ -1039,23 +1039,55 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, u
     setOtaBusy(true)
     setOtaStatus('Checking for updates…')
     try {
-      if (!OTA_UPDATE_URL) throw new Error('VITE_OTA_UPDATE_URL is not configured.')
+      if (!OTA_UPDATE_URL) {
+        throw new Error(`VITE_OTA_UPDATE_URL is not configured (defined: ${Boolean(OTA_UPDATE_URL)}).`)
+      }
       const response = await fetch(OTA_UPDATE_URL, { cache: 'no-store', credentials: 'omit' })
-      if (!response.ok) throw new Error(`Update manifest request failed (${response.status}).`)
-      const payload = await response.json()
-      const remote = payload.version ? payload : JSON.parse(payload.body || '{}')
+      const manifestText = await response.text()
+      console.info('[OTA] Manifest HTTP response', {
+        url: OTA_UPDATE_URL,
+        status: response.status,
+        ok: response.ok,
+        body: manifestText,
+      })
+      if (!response.ok) throw new Error(`Update manifest request failed with HTTP ${response.status}.`)
+
+      let payload
+      try {
+        payload = JSON.parse(manifestText)
+      } catch (err) {
+        throw new Error(`Update manifest JSON parse failed (HTTP ${response.status}): ${err?.message || String(err)}`)
+      }
+      console.info('[OTA] Parsed manifest response JSON', payload)
+
+      let remote = payload
+      if (!payload.version && typeof payload.body === 'string') {
+        try {
+          remote = JSON.parse(payload.body)
+        } catch (err) {
+          throw new Error(`Release manifest JSON parse failed (HTTP ${response.status}): ${err?.message || String(err)}`)
+        }
+        console.info('[OTA] Parsed release notes manifest JSON', remote)
+      }
       const remoteVersion = String(remote.version || '').trim()
       const bundleUrl = String(remote.bundleUrl || remote.distUrl || '').trim()
+      console.info('[OTA] Resolved update manifest', { remoteVersion, bundleUrl, installedVersion })
       if (!remoteVersion || !bundleUrl) throw new Error('Update manifest is missing version or bundle URL.')
       if (compareBundleVersions(remoteVersion, installedVersion) <= 0) {
         setOtaStatus("You're up to date")
         return
       }
       setOtaStatus('Downloading update…')
-      const bundle = await CapacitorUpdater.download({ version: remoteVersion, url: bundleUrl })
+      const downloadOptions = { version: remoteVersion, url: bundleUrl }
+      console.info('[OTA] CapacitorUpdater.download() starting', downloadOptions)
+      const bundle = await CapacitorUpdater.download(downloadOptions)
+      console.info('[OTA] CapacitorUpdater.download() completed', bundle)
+      console.info('[OTA] Applying downloaded bundle with CapacitorUpdater.set()', { id: bundle.id })
       await CapacitorUpdater.set({ id: bundle.id })
-    } catch {
-      setOtaStatus('Update failed—try again')
+    } catch (err) {
+      const message = err?.message || String(err)
+      console.error('[OTA] Update check/download/apply failed', err)
+      setOtaStatus(`Update failed: ${message}`)
     } finally {
       setOtaBusy(false)
     }

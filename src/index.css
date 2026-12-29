@@ -402,7 +402,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .settings-row > div:first-child strong { font-size: 14px; }
 .settings-row span { color: var(--muted); font-size: 12px; line-height: 1.4; }
 .ota-update-row { align-items: center; }
-.ota-update-row > div:first-child small { color: var(--muted); font-size: 11px; }
+.ota-update-row > div:first-child small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .ota-update-row > button { flex: 0 0 auto; min-height: 36px; padding: 0 12px; font-size: 11px; }
 .settings-button { cursor: pointer; }
 .settings-button:hover { background: var(--panel-2); }
