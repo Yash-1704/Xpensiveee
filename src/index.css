@@ -3091,6 +3091,21 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 
 .dashboard-page .chart-wrap .recharts-bar-rectangle path { transition: filter var(--motion-normal) ease, stroke var(--motion-normal) ease; }
 
+.transaction-group .transaction-row.owe-entry-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; }
+.owe-entry-copy { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: 12px; }
+.owe-entry-copy .review-check { flex: 0 0 28px; }
+.owe-entry-copy .transaction-main { min-width: 0; flex: 1 1 auto; }
+.owe-entry-copy .transaction-main strong, .owe-entry-copy .transaction-main > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.owe-entry-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; }
+.owe-entry-actions .transaction-amount { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.owe-entry-actions .row-action { flex: 0 0 36px; }
+@media (max-width: 560px) {
+  .transaction-group .transaction-row.owe-entry-row { gap: 8px; padding: 10px 10px; }
+  .owe-entry-copy { gap: 8px; }
+  .owe-entry-actions { gap: 4px; }
+  .owe-entry-actions .row-action { width: 34px; flex-basis: 34px; }
+}
+
 .transaction-form .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
 .transaction-form .form-grid label, .transaction-form .form-grid .date-pill-wrap { min-width: 0; }
 .transaction-form .form-grid label > span { font-size: var(--font-caption); font-weight: 600; }

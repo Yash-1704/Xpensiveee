@@ -600,25 +600,29 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
         <section className="transaction-group reveal" style={{ '--stagger': '90ms' }}>
           {personEntries.length ? personEntries.map((entry) => (
             <div className={`transaction-row owe-entry-row${entry.settled ? ' is-settled' : ''}`} key={entry._id} onClick={(event) => { if (!event.target.closest('button')) setModalState({ editItem: entry }) }}>
-              <button
-                type="button"
-                className={`review-check${entry.settled ? ' is-checked' : ''}`}
-                onClick={() => toggleSettled(entry)}
-                title={entry.settled ? 'Mark open' : 'Mark settled'}
-                aria-label={entry.settled ? 'Mark open' : 'Mark settled'}
-              >{entry.settled && <Check size={13} strokeWidth={3} />}</button>
-              <div className="transaction-main">
-                <strong>{entry.note || (entry.direction === 'they_owe' ? `${activePerson.name} owes you` : `You owe ${activePerson.name}`)}</strong>
-                <span>
-                  {entry.direction === 'they_owe' ? 'Owes you' : 'You owe'} ·{' '}
-                  <span className={isTodayDate(entry.date) ? 'date-today' : undefined}>{formatExplicitDate(entry.date)}</span>
-                  {entry.settled ? ' · Settled' : ''}
-                </span>
+              <div className="owe-entry-copy">
+                <button
+                  type="button"
+                  className={`review-check${entry.settled ? ' is-checked' : ''}`}
+                  onClick={() => toggleSettled(entry)}
+                  title={entry.settled ? 'Mark open' : 'Mark settled'}
+                  aria-label={entry.settled ? 'Mark open' : 'Mark settled'}
+                >{entry.settled && <Check size={13} strokeWidth={3} />}</button>
+                <div className="transaction-main">
+                  <strong>{entry.note || (entry.direction === 'they_owe' ? `${activePerson.name} owes you` : `You owe ${activePerson.name}`)}</strong>
+                  <span>
+                    {entry.direction === 'they_owe' ? 'Owes you' : 'You owe'} ·{' '}
+                    <span className={isTodayDate(entry.date) ? 'date-today' : undefined}>{formatExplicitDate(entry.date)}</span>
+                    {entry.settled ? ' · Settled' : ''}
+                  </span>
+                </div>
               </div>
-              <div className={`transaction-amount ${entry.direction === 'they_owe' ? 'income' : 'expense'}`}>
-                {entry.direction === 'they_owe' ? '+' : '-'}{formatMoney(entry.amountPaise, currency)}
+              <div className="owe-entry-actions">
+                <div className={`transaction-amount ${entry.direction === 'they_owe' ? 'income' : 'expense'}`}>
+                  {entry.direction === 'they_owe' ? '+' : '-'}{formatMoney(entry.amountPaise, currency)}
+                </div>
+                <button type="button" className="icon-button row-action danger" aria-label="Delete entry" onClick={() => deleteEntry(entry)}><Trash2 size={15} /></button>
               </div>
-              <button type="button" className="icon-button row-action danger" aria-label="Delete entry" onClick={() => deleteEntry(entry)}><Trash2 size={15} /></button>
             </div>
           )) : <div className="empty-state"><Users size={26} /><span>No entries yet with {activePerson.name}.</span></div>}
         </section>
