@@ -6,7 +6,7 @@ export default async function handler(req, res) {
   if (!requireAuth(req, res)) return
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
   try {
-    const rows = await (await getDb()).collection('transactions').find().sort({ transactionDate: -1 }).toArray()
+    const rows = await (await getDb()).collection('transactions').find({ ownerId: req.userId }).sort({ transactionDate: -1 }).toArray()
     const escape = (value) => {
       let text = String(value ?? '')
       if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`

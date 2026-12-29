@@ -20,7 +20,7 @@ export default async function handler(req, res) {
       if (search && String(search).length > 100) return res.status(400).json({ error: 'Search is too long' })
       if (type && !['expense', 'income'].includes(type)) return res.status(400).json({ error: 'Invalid transaction type' })
       if (category && !CATEGORIES.includes(category)) return res.status(400).json({ error: 'Invalid category' })
-      const query = {}
+      const query = { ownerId: req.userId }
       if (search) {
         const safeSearch = escapeRegex(search)
         query.$or = [{ title: { $regex: safeSearch, $options: 'i' } }, { description: { $regex: safeSearch, $options: 'i' } }]
@@ -61,12 +61,13 @@ export default async function handler(req, res) {
         type: req.body.type,
         title: req.body.title.trim(),
         category: req.body.category,
+        necessity: ['essential', 'useful', 'avoidable'].includes(req.body.necessity) ? req.body.necessity : 'useful',
         description: String(req.body.description || '').trim(),
         transactionDate: transactionDateToUtc(req.body.transactionDate),
         updatedAt: now,
       }
       if (req.method === 'POST') {
-        const document = { ...update, createdAt: now }
+        const document = { ...update, ownerId: req.userId, createdAt: now }
         const result = await collection.insertOne(document)
         return res.status(201).json({ ...document, _id: result.insertedId })
       }
@@ -76,7 +77,7 @@ export default async function handler(req, res) {
         if (!ObjectId.isValid(req.query.id)) return res.status(400).json({ error: 'Invalid transaction id' })
         id = new ObjectId(req.query.id)
       } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
-      const result = await collection.findOneAndUpdate({ _id: id }, { $set: update }, { returnDocument: 'after' })
+      const result = await collection.findOneAndUpdate({ _id: id, ownerId: req.userId }, { $set: update }, { returnDocument: 'after' })
       if (!result) return res.status(404).json({ error: 'Transaction not found' })
       return res.status(200).json(result)
     }
@@ -88,7 +89,7 @@ export default async function handler(req, res) {
         if (!ObjectId.isValid(req.query.id)) return res.status(400).json({ error: 'Invalid transaction id' })
         id = new ObjectId(req.query.id)
       } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
-      const result = await collection.deleteOne({ _id: id })
+      const result = await collection.deleteOne({ _id: id, ownerId: req.userId })
       if (!result.deletedCount) return res.status(404).json({ error: 'Transaction not found' })
       return res.status(200).json({ deleted: true })
     }

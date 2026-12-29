@@ -2,6 +2,7 @@ export const CATEGORIES = [
   'Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health',
   'Entertainment', 'Education', 'Salary', 'Other',
 ]
+export const NECESSITIES = ['essential', 'useful', 'avoidable']
 
 export function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -43,6 +44,7 @@ export function validateTransaction(body) {
     return 'Title is required and must be 120 characters or fewer'
   }
   if (!CATEGORIES.includes(body.category)) return 'Category is invalid'
+  if (body.necessity != null && !NECESSITIES.includes(body.necessity)) return 'Necessity is invalid'
   if (typeof body.description !== 'undefined' && typeof body.description !== 'string') {
     return 'Description must be text'
   }

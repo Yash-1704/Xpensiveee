@@ -11,9 +11,10 @@ export default async function handler(req, res) {
     const db = await getDb()
     const peopleCol = db.collection('people')
     const owesCol = db.collection('owes')
+    const ownerId = req.userId
 
     if (req.method === 'GET') {
-      const people = await peopleCol.find().sort({ name: 1 }).toArray()
+      const people = await peopleCol.find({ ownerId }).sort({ name: 1 }).toArray()
       return res.status(200).json({ people })
     }
 
@@ -21,9 +22,9 @@ export default async function handler(req, res) {
       const name = formatPersonDisplayName(req.body?.name)
       if (!name || name.length > 80) return res.status(400).json({ error: 'Enter a valid name (1–80 characters).' })
       const normalizedName = normalizePersonName(name)
-      const existing = await peopleCol.findOne({ normalizedName })
+      const existing = await peopleCol.findOne({ normalizedName, ownerId })
       if (existing) return res.status(200).json({ person: existing, reused: true })
-      const doc = { name, normalizedName, createdAt: new Date() }
+      const doc = { name, normalizedName, ownerId, createdAt: new Date() }
       const result = await peopleCol.insertOne(doc)
       return res.status(201).json({ person: { ...doc, _id: result.insertedId }, reused: false })
     }
@@ -37,15 +38,15 @@ export default async function handler(req, res) {
         const sourceObjId = new ObjectId(sourceId)
         const targetObjId = new ObjectId(targetId)
         const [source, target] = await Promise.all([
-          peopleCol.findOne({ _id: sourceObjId }),
-          peopleCol.findOne({ _id: targetObjId }),
+          peopleCol.findOne({ _id: sourceObjId, ownerId }),
+          peopleCol.findOne({ _id: targetObjId, ownerId }),
         ])
         if (!source || !target) return res.status(404).json({ error: 'Person not found.' })
         await owesCol.updateMany(
-          { personId: sourceId },
+          { personId: sourceId, ownerId },
           { $set: { personId: targetId, updatedAt: new Date() } },
         )
-        await peopleCol.deleteOne({ _id: sourceObjId })
+        await peopleCol.deleteOne({ _id: sourceObjId, ownerId })
         return res.status(200).json({ mergedInto: target })
       }
 
@@ -54,12 +55,12 @@ export default async function handler(req, res) {
       const name = formatPersonDisplayName(req.body?.name)
       if (!name || name.length > 80) return res.status(400).json({ error: 'Enter a valid name (1–80 characters).' })
       const normalizedName = normalizePersonName(name)
-      const conflict = await peopleCol.findOne({ normalizedName, _id: { $ne: new ObjectId(id) } })
+      const conflict = await peopleCol.findOne({ normalizedName, ownerId, _id: { $ne: new ObjectId(id) } })
       if (conflict) {
         return res.status(409).json({ error: `"${conflict.name}" already exists. Use Merge instead.` })
       }
       const updated = await peopleCol.findOneAndUpdate(
-        { _id: new ObjectId(id) },
+        { _id: new ObjectId(id), ownerId },
         { $set: { name, normalizedName } },
         { returnDocument: 'after' },
       )
@@ -70,8 +71,8 @@ export default async function handler(req, res) {
     if (req.method === 'DELETE') {
       const id = req.query.id
       if (!id || !ObjectId.isValid(id)) return res.status(400).json({ error: 'Invalid person id.' })
-      await owesCol.deleteMany({ personId: id })
-      const result = await peopleCol.deleteOne({ _id: new ObjectId(id) })
+      await owesCol.deleteMany({ personId: id, ownerId })
+      const result = await peopleCol.deleteOne({ _id: new ObjectId(id), ownerId })
       if (!result.deletedCount) return res.status(404).json({ error: 'Person not found.' })
       return res.status(200).json({ deleted: true })
     }

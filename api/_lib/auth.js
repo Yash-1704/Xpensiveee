@@ -1,4 +1,7 @@
 import crypto from 'node:crypto'
+import { promisify } from 'node:util'
+
+const scrypt = promisify(crypto.scrypt)
 
 export function setCors(req, res) {
   setSecurityHeaders(res)
@@ -43,7 +46,7 @@ export function setSecurityHeaders(res) {
 
 export function productionAuthConfigured() {
   const production = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
-  return !production || Boolean(process.env.APP_ACCESS_PASSWORD)
+  return !production || Boolean(process.env.APP_SESSION_SECRET || process.env.APP_ACCESS_PASSWORD)
 }
 
 function getSessionSecret() {
@@ -54,10 +57,10 @@ function sign(payload) {
   return crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('base64url')
 }
 
-export function createSessionCookie() {
+export function createSessionCookie(userId = '') {
   const issuedAt = Date.now()
   const nonce = crypto.randomBytes(24).toString('base64url')
-  const payload = `${issuedAt}.${nonce}`
+  const payload = `${issuedAt}.${nonce}.${userId}`
   const value = `${payload}.${sign(payload)}`
   const secure = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
   return `xpensivee_session=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24}${secure ? '; Secure' : ''}`
@@ -70,12 +73,13 @@ export function clearSessionCookie() {
 
 export function requireAuth(req, res) {
   setSecurityHeaders(res)
-  if (!process.env.APP_ACCESS_PASSWORD) {
-    if (!productionAuthConfigured()) {
-      res.status(503).json({ error: 'Server authentication is not configured' })
-      return false
-    }
+  if (process.env.NODE_ENV === 'test' && !process.env.APP_ACCESS_PASSWORD && !process.env.APP_SESSION_SECRET) {
+    req.userId = 'test-user-id'
     return true
+  }
+  if (!productionAuthConfigured()) {
+    res.status(503).json({ error: 'Server authentication is not configured' })
+    return false
   }
   const match = (req.headers.cookie || '').match(/(?:^|;\s*)xpensivee_session=([^;]+)/)
   if (!match) {
@@ -88,17 +92,21 @@ export function requireAuth(req, res) {
     return false
   }
   const parts = value.split('.')
-  if (parts.length !== 3) {
+  if (parts.length !== 4) {
     res.status(401).json({ error: 'Authentication required' })
     return false
   }
-  const [issuedAtText, nonce, signature] = parts
+  const [issuedAtText, nonce, userId, signature] = parts
   const issuedAt = Number(issuedAtText)
   if (!/^\d+$/.test(issuedAtText) || !nonce || !/^[\w-]+$/.test(nonce) || !Number.isFinite(issuedAt)) {
     res.status(401).json({ error: 'Authentication required' })
     return false
   }
-  const payload = `${issuedAtText}.${nonce}`
+  if (userId && !/^[a-f\d]{24}$/i.test(userId)) {
+    res.status(401).json({ error: 'Authentication required' })
+    return false
+  }
+  const payload = `${issuedAtText}.${nonce}.${userId}`
   const expected = sign(payload)
   const signatureBuffer = Buffer.from(signature)
   const expectedBuffer = Buffer.from(expected)
@@ -109,7 +117,22 @@ export function requireAuth(req, res) {
     res.status(401).json({ error: 'Session invalid or expired' })
     return false
   }
+  req.userId = userId || null
   return true
+}
+
+export async function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex')
+  const key = await scrypt(String(password), salt, 64)
+  return `scrypt:${salt}:${key.toString('hex')}`
+}
+
+export async function verifyPassword(password, stored) {
+  const [, salt, expectedHex] = String(stored || '').split(':')
+  if (!salt || !expectedHex) return false
+  const expected = Buffer.from(expectedHex, 'hex')
+  const actual = await scrypt(String(password), salt, expected.length)
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
 }
 
 export function checkPassword(password) {

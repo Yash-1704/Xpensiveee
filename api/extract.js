@@ -3,6 +3,13 @@ import { indiaNowParts } from './_lib/date.js'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
 
+function suggestNecessity(value) {
+  const text = `${value.title || ''} ${value.description || ''} ${value.category || ''}`.toLowerCase()
+  if (/craving|impulse|random|unnecessary|late[- ]night|dessert|snack|loot|shopping spree|fun ride/.test(text)) return 'avoidable'
+  if (/grocery|groceries|staple|rent|bill|utility|medicine|medical|pharmacy|metro|commut|school fee|prescription/.test(text) || ['Bills', 'Health'].includes(value.category)) return 'essential'
+  return ['essential', 'useful', 'avoidable'].includes(value.necessity) ? value.necessity : 'useful'
+}
+
 export function validateExtraction(value) {
   if (!value || typeof value !== 'object') throw new Error('Invalid extraction response')
   if (!Number.isFinite(Number(value.amount)) || Number(value.amount) <= 0) throw new Error('Extracted amount is invalid')
@@ -24,6 +31,7 @@ export function validateExtraction(value) {
     type: value.type,
     title: String(value.title).trim(),
     category,
+    necessity: suggestNecessity({ ...value, category }),
     description: String(value.description || '').trim(),
     transactionDate,
     dateConfidence,
@@ -60,6 +68,7 @@ function normalizeExtractedTransaction(value) {
     type,
     title,
     category,
+    necessity: suggestNecessity({ ...value, category }),
     description,
     transactionDate,
     needsReview: reviewReasons.length > 0,
@@ -90,7 +99,7 @@ function prompt(text) {
   return `Extract every distinct personal finance transaction in this complete speech transcript: "${text}"
 Current date: ${currentDate} (Asia/Kolkata).
 Return only valid JSON with this exact shape:
-{"transactions":[{"amount":number|null,"amountConfidence":"high|medium|low","type":"expense|income|null","title":string,"category":"${categories.join('|')}","description":string,"transactionDate":"YYYY-MM-DD or null","needsReview":boolean,"reviewReasons":string[]}]}
+{"transactions":[{"amount":number|null,"amountConfidence":"high|medium|low","type":"expense|income|null","title":string,"category":"${categories.join('|')}","necessity":"essential|useful|avoidable","description":string,"transactionDate":"YYYY-MM-DD or null","needsReview":boolean,"reviewReasons":string[]}]}
 Rules:
 - Amount is in INR rupees (NOT paise). Preserve exact decimals (e.g., 500.50 stays 500.5, never round or truncate).
 - NEVER silently change, round, rescale, or invent a monetary amount. Distinguish strictly between 50, 500, 5000, and 500.50.
@@ -110,6 +119,7 @@ Rules:
 - Resolve relative dates and named dates using the current date above. If a month and day are spoken without a year, use the most contextually likely year and set needsReview true if uncertain.
 - Return transactionDate null and set needsReview true when the date is uncertain or missing.
 - Use one of the listed categories; choose Other if unclear.
+- Suggest necessity as essential for unavoidable needs (groceries, bills, medicine, commute), useful for worthwhile optional spending, or avoidable for impulse and unnecessary spending.
 - If a payment method is explicitly spoken, include it in the description because the transaction schema has no separate payment-method field.
 - Do not invent a missing amount, type, title, or date. Return null for a missing amount or type, an empty title if missing, and set needsReview true.
 - Keep description concise.

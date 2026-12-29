@@ -4,7 +4,9 @@ import {
   checkPassword,
   clearSessionCookie,
   createSessionCookie,
+  hashPassword,
   requireAuth,
+  verifyPassword,
 } from '../api/_lib/auth.js'
 
 test('password comparison and missing password behavior', () => {
@@ -61,4 +63,12 @@ test('fails closed when password is missing in production', () => {
   assert.equal(status, 503)
   delete process.env.NODE_ENV
   delete process.env.VERCEL_ENV
+})
+
+test('hashes and verifies short personal passwords without storing plaintext', async () => {
+  const hash = await hashPassword('1234')
+  assert.notEqual(hash, '1234')
+  assert.match(hash, /^scrypt:/)
+  assert.equal(await verifyPassword('1234', hash), true)
+  assert.equal(await verifyPassword('4321', hash), false)
 })

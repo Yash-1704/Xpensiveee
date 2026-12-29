@@ -10,6 +10,7 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
   try {
     const collection = (await getDb()).collection('transactions')
+    const owner = { ownerId: req.userId }
     const now = new Date()
     const india = indiaNowParts(now)
     const monthStart = indiaStartUtc(india.year, india.month)
@@ -40,17 +41,17 @@ export default async function handler(req, res) {
     const catNextMonth = nextMonthUtc(catYear, catMonth)
 
     const [monthRows, todayRows, previousRows, recent, categoryRows, monthlyRows] = await Promise.all([
-      collection.find({ transactionDate: { $gte: monthStart, $lt: nextMonth } }).toArray(),
-      collection.find({ type: 'expense', transactionDate: { $gte: todayStart, $lt: todayEnd } }).toArray(),
-      collection.find({ transactionDate: { $gte: previousMonth, $lt: monthStart } }).toArray(),
-      collection.find().sort({ transactionDate: -1, createdAt: -1 }).limit(6).toArray(),
+      collection.find({ ...owner, transactionDate: { $gte: monthStart, $lt: nextMonth } }).toArray(),
+      collection.find({ ...owner, type: 'expense', transactionDate: { $gte: todayStart, $lt: todayEnd } }).toArray(),
+      collection.find({ ...owner, transactionDate: { $gte: previousMonth, $lt: monthStart } }).toArray(),
+      collection.find(owner).sort({ transactionDate: -1, createdAt: -1 }).limit(6).toArray(),
       collection.aggregate([
-        { $match: { type: 'expense', transactionDate: { $gte: catMonthStart, $lt: catNextMonth } } },
+        { $match: { ...owner, type: 'expense', transactionDate: { $gte: catMonthStart, $lt: catNextMonth } } },
         { $group: { _id: '$category', amountPaise: { $sum: '$amountPaise' } } },
         { $sort: { amountPaise: -1 } },
       ]).toArray(),
       collection.aggregate([
-        { $match: { type: 'expense', transactionDate: { $gte: monthlyStart, $lt: nextMonth } } },
+        { $match: { ...owner, type: 'expense', transactionDate: { $gte: monthlyStart, $lt: nextMonth } } },
         { $group: {
           _id: {
             year: { $year: { date: '$transactionDate', timezone: 'Asia/Kolkata' } },

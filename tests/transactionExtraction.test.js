@@ -49,7 +49,7 @@ test('applies a complete response to the editable transaction form', () => {
   assert.equal(result.complete, true)
   assert.deepEqual(result.preview, {
     amount: '250', type: 'expense', title: 'Dinner', category: 'Food & Dining',
-    description: 'Domino’s · UPI', transactionDate: '2026-12-27',
+    necessity: 'useful', description: 'Domino’s · UPI', transactionDate: '2026-12-27',
   })
 })
 

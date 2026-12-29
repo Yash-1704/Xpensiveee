@@ -100,6 +100,7 @@ export function applyExtraction(current, extracted) {
     type: hasType ? extracted.type : current.type,
     title: hasTitle ? extracted.title.trim() : current.title,
     category: categories.includes(extracted.category) ? extracted.category : current.category,
+    necessity: ['essential', 'useful', 'avoidable'].includes(extracted.necessity) ? extracted.necessity : (current.necessity || 'useful'),
     description: typeof extracted.description === 'string' ? extracted.description.trim() : current.description,
     transactionDate: isDate(extracted.transactionDate) ? extracted.transactionDate : current.transactionDate,
   }
@@ -116,6 +117,7 @@ export function createReviewDraft(extracted = {}, options = {}) {
     type: ['expense', 'income'].includes(extracted.type) ? extracted.type : '',
     title: typeof extracted.title === 'string' ? extracted.title : '',
     category: categories.includes(extracted.category) ? extracted.category : 'Other',
+    necessity: ['essential', 'useful', 'avoidable'].includes(extracted.necessity) ? extracted.necessity : 'useful',
     description: typeof extracted.description === 'string' ? extracted.description : '',
     transactionDate: isDate(extracted.transactionDate) ? extracted.transactionDate : '',
     needsReview: Boolean(extracted.needsReview) || baseReasons.length > 0,
@@ -155,6 +157,7 @@ export async function saveReviewBatch(drafts, saveOne, onProgress = () => {}) {
         type: draft.type,
         title: draft.title.trim(),
         category: draft.category,
+        necessity: draft.necessity || 'useful',
         description: draft.description.trim(),
         transactionDate: draft.transactionDate,
       })

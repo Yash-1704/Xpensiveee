@@ -16,7 +16,7 @@ function buildVisionPrompt() {
   return `Inspect these payment app or bank transaction history screenshots (UPI, GPay, PhonePe, Paytm, or bank statement).
 Current date: ${currentDate} (Asia/Kolkata).
 Extract EVERY visible distinct transaction row into strict JSON with this exact shape:
-{"transactions":[{"amount":number|null,"amountConfidence":"high|medium|low","type":"expense|income|null","title":string,"category":"${categories.join('|')}","description":string,"transactionDate":"YYYY-MM-DD or null","needsReview":boolean,"reviewReasons":string[]}]}
+{"transactions":[{"amount":number|null,"amountConfidence":"high|medium|low","type":"expense|income|null","title":string,"category":"${categories.join('|')}","necessity":"essential|useful|avoidable","description":string,"transactionDate":"YYYY-MM-DD or null","needsReview":boolean,"reviewReasons":string[]}]}
 Rules:
 - Amount is in INR rupees (NOT paise). Preserve exact decimals (e.g., 500.50 -> 500.5).
 - Distinguish strictly between ₹50, ₹500, ₹5,000, and ₹500.50. Never invent or guess obscured amounts.

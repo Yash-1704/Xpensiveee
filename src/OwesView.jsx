@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, Check, CheckCircle2, ChevronRight, GitMerge, Mic, Pencil, Plus,
+  ArrowLeft, Check, CheckCircle2, ChevronRight, Mic, Pencil, Plus,
   Search, Trash2, Users, X,
 } from 'lucide-react'
 import { createHoldToTalkController, isAudioCaptureSupported } from './holdToTalk.js'
@@ -445,7 +445,6 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
   const [modalState, setModalState] = useState(null)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
-  const [mergeTargetId, setMergeTargetId] = useState('')
 
   useEffect(() => {
     let active = true
@@ -497,24 +496,11 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
     } catch (err) { onNotify?.({ message: err.message, kind: 'error' }) }
   }
 
-  async function submitMerge(person) {
-    if (!mergeTargetId) return
-    const target = people.find((p) => p._id === mergeTargetId)
-    if (!window.confirm(`Merge "${person.name}" into "${target?.name}"? All entries will move to ${target?.name}.`)) return
-    try {
-      await api('/api/people', { method: 'PUT', body: JSON.stringify({ action: 'merge', sourceId: person._id, targetId: mergeTargetId }) })
-      setSelectedPersonId(mergeTargetId)
-      setMergeTargetId('')
-      refresh(`Merged into ${target?.name}`)
-    } catch (err) { onNotify?.({ message: err.message, kind: 'error' }) }
-  }
-
   const people = data?.summary?.people || []
   const owes = data?.owes || []
   const summary = data?.summary || { totalOwedToYouPaise: 0, totalYouOwePaise: 0, netPaise: 0 }
   const activePerson = selectedPersonId ? people.find((p) => p._id === selectedPersonId) : null
   const personEntries = activePerson ? owes.filter((o) => String(o.personId) === activePerson._id) : []
-  const otherPeople = activePerson ? people.filter((p) => p._id !== activePerson._id) : []
 
   if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
   if (!data) {
@@ -535,7 +521,10 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
             <button type="button" className="text-link-button owes-back" onClick={() => { setSelectedPersonId(null); setRenaming(false) }}>
               <ArrowLeft size={16} /><span>All people</span>
             </button>
-            <h1>{activePerson.name}</h1>
+            <h1 className="owes-person-title">{activePerson.name}
+              {!renaming && <button type="button" className="owes-rename-icon" aria-label="Rename person" onClick={() => { setRenameValue(activePerson.name); setRenaming(true) }}><Pencil size={15} /></button>}
+            </h1>
+            {renaming && <div className="owes-inline-edit"><input value={renameValue} onChange={(e) => setRenameValue(e.target.value)} placeholder="New name" /><button type="button" className="review-add-pill" onClick={() => submitRename(activePerson)}>Save</button><button type="button" className="modal-subtle-action" onClick={() => setRenaming(false)}>Cancel</button></div>}
           </div>
           <div className="owes-header-actions">
             {activePerson.openCount > 0 && (
@@ -559,34 +548,11 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
             </div>
             <div className="person-avatar lg">{activePerson.name.charAt(0).toUpperCase()}</div>
           </div>
-          <div className="owes-person-tools">
-            {!renaming ? (
-              <button type="button" className="modal-subtle-action" onClick={() => { setRenameValue(activePerson.name); setRenaming(true) }}>
-                <Pencil size={13} /><span>Rename</span>
-              </button>
-            ) : (
-              <div className="owes-inline-edit">
-                <input value={renameValue} onChange={(e) => setRenameValue(e.target.value)} placeholder="New name" />
-                <button type="button" className="review-add-pill" onClick={() => submitRename(activePerson)}>Save</button>
-                <button type="button" className="modal-subtle-action" onClick={() => setRenaming(false)}>Cancel</button>
-              </div>
-            )}
-            {otherPeople.length > 0 && !renaming && (
-              <div className="owes-inline-merge">
-                <GitMerge size={13} />
-                <select value={mergeTargetId} onChange={(e) => setMergeTargetId(e.target.value)} aria-label="Merge into person">
-                  <option value="">Merge into…</option>
-                  {otherPeople.map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-                </select>
-                {mergeTargetId && <button type="button" className="review-add-pill" onClick={() => submitMerge(activePerson)}>Merge</button>}
-              </div>
-            )}
-          </div>
         </section>
 
         <section className="transaction-group reveal" style={{ '--stagger': '90ms' }}>
           {personEntries.length ? personEntries.map((entry) => (
-            <div className={`transaction-row owe-entry-row${entry.settled ? ' is-settled' : ''}`} key={entry._id}>
+            <div className={`transaction-row owe-entry-row${entry.settled ? ' is-settled' : ''}`} key={entry._id} onClick={(event) => { if (!event.target.closest('button')) setModalState({ editItem: entry }) }}>
               <button
                 type="button"
                 className={`review-check${entry.settled ? ' is-checked' : ''}`}
@@ -605,7 +571,6 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
               <div className={`transaction-amount ${entry.direction === 'they_owe' ? 'income' : 'expense'}`}>
                 {entry.direction === 'they_owe' ? '+' : '-'}{formatMoney(entry.amountPaise, currency)}
               </div>
-              <button type="button" className="icon-button row-action" aria-label="Edit entry" onClick={() => setModalState({ editItem: entry })}><Pencil size={15} /></button>
               <button type="button" className="icon-button row-action danger" aria-label="Delete entry" onClick={() => deleteEntry(entry)}><Trash2 size={15} /></button>
             </div>
           )) : <div className="empty-state"><Users size={26} /><span>No entries yet with {activePerson.name}.</span></div>}
@@ -633,10 +598,7 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
       <header className="page-header reveal">
         <div><p>Shared balances</p><h1>Owes</h1></div>
         <div className="owes-header-actions">
-          <button type="button" className="secondary-button owes-action-btn" onClick={() => setModalState({ mode: 'voice' })}>
-            <Mic size={16} /><span>Voice</span>
-          </button>
-          <button type="button" className="primary-button owes-action-btn" onClick={() => setModalState({ mode: 'manual' })}>
+          <button type="button" className="primary-button owes-action-btn" onClick={() => setModalState({ mode: 'voice' })}>
             <Plus size={16} /><span>Add owe</span>
           </button>
         </div>

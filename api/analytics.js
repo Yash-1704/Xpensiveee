@@ -10,6 +10,7 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
   try {
     const collection = (await getDb()).collection('transactions')
+    const owner = { ownerId: req.userId }
     const now = new Date()
     const india = indiaNowParts(now)
     let periodYear = india.year
@@ -21,10 +22,16 @@ export default async function handler(req, res) {
     const period = req.query.period === 'all'
       ? new Date('2000-01-01T00:00:00.000Z')
       : indiaStartUtc(periodYear, periodMonth)
-    const rows = await collection.find({ transactionDate: { $gte: period } }).sort({ transactionDate: 1 }).toArray()
+    const rows = await collection.find({ ...owner, transactionDate: { $gte: period } }).sort({ transactionDate: 1 }).toArray()
+    const largestExpense = await collection.findOne({ ...owner, type: 'expense' }, { sort: { amountPaise: -1, transactionDate: -1 }, projection: { title: 1, description: 1, amountPaise: 1, transactionDate: 1 } })
+    const categoryRowsSource = req.query.categoryPeriod === 'all'
+      ? await collection.find({ ...owner, type: 'expense', transactionDate: { $gte: new Date('2000-01-01T00:00:00.000Z') } }).sort({ transactionDate: 1 }).toArray()
+      : rows.filter((row) => row.type === 'expense')
     const byDay = {}
     const byMonth = {}
     const byCategory = {}
+    const categoryByMonth = {}
+    const byNecessity = { essential: 0, useful: 0, avoidable: 0 }
     for (const row of rows) {
       const date = new Date(row.transactionDate)
       const indiaDate = indiaNowParts(date)
@@ -34,12 +41,37 @@ export default async function handler(req, res) {
       byMonth[month] ||= { month, expense: 0, income: 0 }
       byDay[day][row.type] += row.amountPaise
       byMonth[month][row.type] += row.amountPaise
-      if (row.type === 'expense') byCategory[row.category] = (byCategory[row.category] || 0) + row.amountPaise
+      if (row.type === 'expense' && month === `${india.year}-${String(india.month).padStart(2, '0')}`) {
+        const necessity = ['essential', 'useful', 'avoidable'].includes(row.necessity) ? row.necessity : 'useful'
+        byNecessity[necessity] += row.amountPaise
+      }
+    }
+    for (const row of categoryRowsSource) {
+      const date = indiaNowParts(new Date(row.transactionDate))
+      const month = `${date.year}-${String(date.month).padStart(2, '0')}`
+      byCategory[row.category] = (byCategory[row.category] || 0) + row.amountPaise
+      categoryByMonth[month] ||= {}
+      categoryByMonth[month][row.category] = (categoryByMonth[month][row.category] || 0) + row.amountPaise
+    }
+    const dailyRows = Object.values(byDay)
+    if (dailyRows.length > 1) {
+      const start = new Date(`${dailyRows[0].date}T00:00:00.000Z`)
+      const end = new Date(`${dailyRows[dailyRows.length - 1].date}T00:00:00.000Z`)
+      const filledDays = []
+      for (let cursor = new Date(start); cursor <= end; cursor.setUTCDate(cursor.getUTCDate() + 1)) {
+        const date = cursor.toISOString().slice(0, 10)
+        filledDays.push(byDay[date] || { date, expense: 0, income: 0 })
+      }
+      dailyRows.splice(0, dailyRows.length, ...filledDays)
     }
     return res.status(200).json({
-      daily: Object.values(byDay),
+      daily: dailyRows,
       monthly: Object.values(byMonth),
       category: Object.entries(byCategory).map(([category, amountPaise]) => ({ category, amountPaise })).sort((a, b) => b.amountPaise - a.amountPaise),
+      categoryByMonth,
+      availableMonths: Object.keys(categoryByMonth).sort().reverse(),
+      largestExpense,
+      necessity: Object.entries(byNecessity).map(([necessity, amountPaise]) => ({ necessity, amountPaise })),
     })
   } catch (error) {
     console.error(error)

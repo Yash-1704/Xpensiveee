@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   BarChart3, Calendar, Check, ChevronLeft, ChevronRight, Download, ImagePlus, LayoutDashboard,
-  Menu, Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, Users, WalletCards,
-  X, Pencil, Sparkles, LogOut,
+  Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, Users, WalletCards,
+  X, Pencil, Sparkles, LogOut, UserRound,
 } from 'lucide-react'
 import {
   BarChart, Bar, CartesianGrid, LineChart, Line, PieChart, Pie, Cell,
@@ -45,7 +45,10 @@ function usePrefersReducedMotion() {
 
 const formatMoney = (paise, currency = 'INR') =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(paise / 100)
-const todayIso = () => new Date().toISOString().slice(0, 10)
+const todayIso = () => {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
 
 function toDateIso(value) {
   if (!value) return ''
@@ -81,6 +84,20 @@ function DatePillInput({ value, onChange, disabled = false, placeholder = 'Selec
       />
     </div>
   )
+}
+
+const necessityOptions = [
+  { id: 'essential', label: 'Essential' },
+  { id: 'useful', label: 'Useful' },
+  { id: 'avoidable', label: 'Avoidable' },
+]
+
+function NecessitySelector({ value = 'useful', onChange, disabled = false }) {
+  return <div className="necessity-selector" role="group" aria-label="Spending necessity">
+    {necessityOptions.map((option) => <button type="button" key={option.id} className={`necessity-choice necessity-${option.id}${value === option.id ? ' is-active' : ''}`} onClick={() => onChange(option.id)} disabled={disabled} aria-pressed={value === option.id}>
+      <i aria-hidden="true" />{option.label}
+    </button>)}
+  </div>
 }
 
 function InlineMicButton({ onTranscribed, disabled = false, label = 'Dictate into field' }) {
@@ -153,20 +170,17 @@ async function api(path, options = {}) {
   return response
 }
 
-function Login({ initialName = '', onLogin }) {
-  const [name, setName] = useState(initialName)
+function Login({ onLogin }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   async function submit(event) {
     event.preventDefault()
-    const trimmedName = name.trim()
     setLoading(true); setError('')
     try {
-      await api('/api/auth', { method: 'POST', body: JSON.stringify({ name: trimmedName, password }) })
-      if (trimmedName) localStorage.setItem('xpensivee-user-name', trimmedName)
-      onLogin(trimmedName)
-    } catch (err) { setError(err.message === 'Incorrect password' ? err.message : 'Unable to sign in') }
+      const response = await api('/api/auth', { method: 'POST', body: JSON.stringify({ password }) })
+      onLogin(await response.json())
+    } catch (err) { setError(err.message || 'Unable to sign in') }
     finally { setLoading(false) }
   }
   return (
@@ -174,25 +188,17 @@ function Login({ initialName = '', onLogin }) {
       <form className="login-card glass-surface" onSubmit={submit}>
         <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
         <h1>Xpensivee</h1>
-        <p>Private expense tracker</p>
-        <input
-          type="text"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Your name"
-          autoComplete="name"
-          autoFocus={!initialName}
-        />
+        <p>Personal finance tracker</p>
         <input
           type="password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           placeholder="Password"
           autoComplete="current-password"
-          autoFocus={Boolean(initialName)}
+          autoFocus
         />
         {error && <div className="error-text">{error}</div>}
-        <button className="primary-button" disabled={loading}>{loading ? 'Signing in…' : 'Open tracker'}</button>
+        <button className="primary-button" disabled={loading}>{loading ? 'Logging in…' : 'Log in'}</button>
       </form>
     </main>
   )
@@ -380,7 +386,7 @@ function TransactionRow({
     cancelHold()
     if (axisRef.current === 'x' && !selectionMode) {
       if (dragX >= SWIPE_THRESHOLD) {
-        onEdit(item)
+        window.setTimeout(() => onEdit(item), 180)
       } else if (dragX <= -SWIPE_THRESHOLD) {
         onDelete(item)
       }
@@ -456,7 +462,7 @@ function TransactionRow({
         role="button"
         tabIndex={0}
         aria-label={`${item.title}, ${item.type === 'income' ? 'plus' : 'minus'} ${formatMoney(item.amountPaise, currency)}. Click or swipe right to edit, swipe left to delete.`}
-        className={`transaction-row${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
+        className={`transaction-row necessity-${item.necessity || 'useful'}${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
         style={{
           '--row-delay': `${Math.min(index, 6) * 40}ms`,
           transform: dragX ? `translate3d(${dragX}px, 0, 0)` : 'translate3d(0, 0, 0)',
@@ -513,21 +519,25 @@ function currentMonthKey() {
   return `${year}-${month}`
 }
 
-function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, reducedMotion }) {
+function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
   const thisMonth = useMemo(currentMonthKey, [])
   const [categoryMonth, setCategoryMonth] = useState(thisMonth)
-  const cacheKey = `dashboard:${categoryMonth}`
+  const cacheKey = 'dashboard:base'
   const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
   const data = cachedEntry?.data || null
   const [error, setError] = useState('')
+  const [categoryLoading, setCategoryLoading] = useState(false)
+  const [categoryError, setCategoryError] = useState('')
   const [activeCategoryIndex, setActiveCategoryIndex] = useState(null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
+  const categoryCacheKey = `dashboard:category:${categoryMonth}`
+  const categoryEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(categoryCacheKey))
   useEffect(() => {
     let active = true
     if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
     dataCache.fetchOnce(
       cacheKey,
-      () => api(`/api/dashboard?categoryMonth=${categoryMonth}`).then((response) => response.json()),
+      () => api(`/api/dashboard?categoryMonth=${thisMonth}`).then((response) => response.json()),
       { revision: revisionNumber },
     ).then(() => {
       if (!active) return
@@ -536,11 +546,32 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
       if (active && err.name !== 'AbortError') setError(err.message)
     })
     return () => { active = false }
-  }, [cacheKey, categoryMonth, dataCache, revisionNumber])
+  }, [cacheKey, dataCache, revisionNumber, thisMonth])
+  useEffect(() => {
+    if (!data || categoryMonth === thisMonth || dataCache.isFresh(categoryCacheKey, revisionNumber)) {
+      setCategoryLoading(false)
+      setCategoryError('')
+      return undefined
+    }
+    let active = true
+    setCategoryLoading(true)
+    dataCache.fetchOnce(
+      categoryCacheKey,
+      () => api(`/api/dashboard?categoryMonth=${categoryMonth}`).then((response) => response.json()).then((result) => ({ categoryRows: result.categoryRows || [] })),
+      { revision: revisionNumber },
+    ).then(() => { if (active) setCategoryError('') })
+      .catch((err) => { if (active && err.name !== 'AbortError') setCategoryError(err.message) })
+      .finally(() => { if (active) setCategoryLoading(false) })
+    return () => { active = false }
+  }, [categoryCacheKey, categoryMonth, data, dataCache, revisionNumber, thisMonth])
   if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
   if (!data) return <PageSkeleton />
-  const categorySpend = data.categoryRows.reduce((total, row) => total + row.amountPaise, 0)
-  const activeCategory = activeCategoryIndex !== null ? data.categoryRows[activeCategoryIndex] : null
+  const categoryRows = categoryMonth === thisMonth ? data.categoryRows : (categoryEntry?.data?.categoryRows || data.categoryRows)
+  const categorySpend = categoryRows.reduce((total, row) => total + row.amountPaise, 0)
+  const elapsedDays = Number(todayIso().slice(-2))
+  const dailyAverage = elapsedDays ? Math.round(data.monthExpense / elapsedDays) : 0
+  const monthDifference = data.monthExpense - (data.previousExpense || 0)
+  const activeCategory = activeCategoryIndex !== null ? categoryRows[activeCategoryIndex] : null
   const months = data.monthlyRows.map((row) => ({
     name: new Date(row.year, row.month - 1).toLocaleDateString('en-IN', { month: 'short' }),
     amount: row.amountPaise / 100,
@@ -549,9 +580,6 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}>
         <div><p>{userName ? `Hi, ${userName}` : 'Your money, at a glance'}</p><h1>Overview</h1></div>
-        <button type="button" className="mobile-settings-btn" onClick={onOpenSettings} aria-label="Open Settings">
-          <Menu size={20} />
-        </button>
       </header>
       {error && <div className="error-banner" role="alert">Could not refresh the latest totals. Showing the last saved view.</div>}
       <section className="balance-hero glass-surface reveal" style={{ '--stagger': '50ms' }} aria-label="Spending summary">
@@ -561,8 +589,8 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
         </div>
         <div className="balance-details">
           <div><span>Spent today</span><strong>{formatMoney(data.todayExpense, currency)}</strong></div>
-          <div><span>Income this month</span><strong className="positive">{formatMoney(data.monthIncome, currency)}</strong></div>
-          <div><span>Available balance</span><strong>{formatMoney(data.balance, currency)}</strong></div>
+          <div><span>Daily average</span><strong>{formatMoney(dailyAverage, currency)}</strong></div>
+          <div><span>vs Last month</span><strong className={`month-delta${monthDifference > 0 ? ' is-higher' : monthDifference < 0 ? ' is-lower' : ''}`}>{monthDifference > 0 ? '+' : monthDifference < 0 ? '−' : ''}{formatMoney(Math.abs(monthDifference), currency)}</strong></div>
         </div>
       </section>
       <div className="dashboard-grid">
@@ -574,7 +602,7 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="name" tick={{ fill: 'var(--muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
-                <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} cursor={{ fill: 'var(--panel-2)', radius: 8 }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
+                <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} cursor={false} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
                 <Bar dataKey="amount" fill="var(--brand)" maxBarSize={42} radius={[10, 10, 4, 4]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
               </BarChart>
             </ResponsiveContainer></div>
@@ -582,7 +610,7 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
         </section>
         <section className="category-section editorial-card reveal" style={{ '--stagger': '160ms' }}>
           <div className="panel-head">
-            <div><span>By category</span><small>{categoryMonth === thisMonth ? 'This month' : formatMonthKey(categoryMonth)}</small></div>
+            <div><span>By category</span></div>
             <div className="category-month-nav" role="group" aria-label="Select month for category breakdown">
               <button type="button" onClick={() => { setActiveCategoryIndex(null); setCategoryMonth((m) => shiftMonthKey(m, -1)) }} aria-label="Previous month">
                 <ChevronLeft size={14} />
@@ -593,11 +621,12 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
               </button>
             </div>
           </div>
-          {data.categoryRows.length ? (
+          <div className={`category-content${categoryLoading ? ' is-loading' : ''}`} aria-busy={categoryLoading}>
+          {categoryRows.length ? (
             <>
               <div className="category-chart" onMouseLeave={() => setActiveCategoryIndex(null)}><ResponsiveContainer width="100%" height="100%">
                 <PieChart><Pie
-                  data={data.categoryRows}
+                  data={categoryRows}
                   dataKey="amountPaise"
                   nameKey="category"
                   innerRadius={58}
@@ -609,7 +638,7 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
                   animationDuration={560}
                   animationEasing="ease-out"
                 >
-                  {data.categoryRows.map((row, index) => {
+                  {categoryRows.map((row, index) => {
                     const isActive = activeCategoryIndex === index
                     const isDimmed = activeCategoryIndex !== null && !isActive
                     return (
@@ -623,8 +652,8 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
                     )
                   })}
                 </Pie></PieChart>
-              </ResponsiveContainer><div className="category-center"><span>{activeCategory ? activeCategory.category : 'Spent this month'}</span><strong>{formatMoney(activeCategory ? activeCategory.amountPaise : categorySpend, currency)}</strong></div></div>
-              <div className="category-list" onMouseLeave={() => setActiveCategoryIndex(null)}>{data.categoryRows.slice(0, 5).map((row, index) => {
+              </ResponsiveContainer><div className="category-center"><span>{activeCategory ? activeCategory.category : (categoryMonth === thisMonth ? 'Spent this month' : formatMonthKey(categoryMonth))}</span><strong>{formatMoney(activeCategory ? activeCategory.amountPaise : categorySpend, currency)}</strong></div></div>
+              <div className="category-list" onMouseLeave={() => setActiveCategoryIndex(null)}>{categoryRows.slice(0, 5).map((row, index) => {
                 const isActive = activeCategoryIndex === index
                 const isDimmed = activeCategoryIndex !== null && !isActive
                 const pct = categorySpend > 0 ? Math.round((row.amountPaise / categorySpend) * 100) : 0
@@ -647,7 +676,9 @@ function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, re
                 )
               })}</div>
             </>
-          ) : <EmptyState text="No expenses this month" />}
+          ) : <EmptyState text={categoryLoading ? 'Loading categories…' : 'No expenses this month'} />}
+          {categoryError && <div className="category-load-error" role="status">Could not refresh this month’s categories.</div>}
+          </div>
         </section>
       </div>
     </div>
@@ -682,10 +713,21 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
   const queryString = useMemo(() => new URLSearchParams({ page: '1', limit: String(limit), ...effectiveFilters }).toString(), [limit, effectiveFilters])
   const cacheKey = `transactions:${queryString}`
   const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
-  const items = cachedEntry?.data?.items || []
-  const total = cachedEntry?.data?.total || 0
+  const previousQuery = limit > 20 ? new URLSearchParams({ page: '1', limit: String(limit - 20), ...effectiveFilters }).toString() : ''
+  const previousItems = previousQuery ? (dataCache.get(`transactions:${previousQuery}`)?.data?.items || []) : []
+  const items = cachedEntry?.data?.items || previousItems
+  const total = cachedEntry?.data?.total || dataCache.get(`transactions:${previousQuery}`)?.data?.total || 0
   const hasMore = items.length < total
-  const loading = !cachedEntry?.data
+  const loading = !cachedEntry?.data && limit === 20
+  const transactionGroups = useMemo(() => {
+    const groups = new Map()
+    for (const item of items) {
+      const monthKey = toDateIso(item.transactionDate).slice(0, 7) || 'undated'
+      if (!groups.has(monthKey)) groups.set(monthKey, [])
+      groups.get(monthKey).push(item)
+    }
+    return [...groups.entries()].sort(([a], [b]) => b.localeCompare(a))
+  }, [items])
   const [error, setError] = useState('')
   const [newIds, setNewIds] = useState(() => new Set())
   const knownIdsRef = useRef(cachedEntry?.data?.items ? new Set(cachedEntry.data.items.map((row) => row._id)) : null)
@@ -701,12 +743,18 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
       { revision: revisionNumber },
     ).then((data) => {
       if (!active) return
-      const nextIds = (data.items || []).map((row) => row._id)
+    const nextIds = (data.items || []).map((row) => row._id)
       if (knownIdsRef.current) {
         const added = nextIds.filter((id) => !knownIdsRef.current.has(id))
         if (added.length) setNewIds(new Set(added))
       }
       knownIdsRef.current = new Set(nextIds)
+      if (limit > 20 && data.items?.length) {
+        const previous = dataCache.get(`transactions:${new URLSearchParams({ page: '1', limit: String(limit - 20), ...effectiveFilters }).toString()}`)?.data?.items || []
+        const seen = new Set(previous.map((row) => row._id))
+        const appended = [...previous, ...data.items.filter((row) => !seen.has(row._id))]
+        dataCache.set(cacheKey, { ...data, items: appended }, revisionNumber)
+      }
       setError('')
     }).catch((err) => {
       if (active && err.name !== 'AbortError') setError(err.message)
@@ -714,7 +762,7 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
       if (active) setLoadingMore(false)
     })
     return () => { active = false }
-  }, [cacheKey, dataCache, queryString, revisionNumber])
+  }, [cacheKey, dataCache, effectiveFilters, limit, queryString, revisionNumber])
   useEffect(() => {
     if (!hasMore || loading || loadingMore) return undefined
     const node = sentinelRef.current
@@ -771,20 +819,25 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
         }}
       />
       <section className="transaction-list transaction-group reveal" style={{ '--stagger': '90ms' }}>
-        {loading ? <PageSkeleton variant="transactions" /> : items.length ? items.map((item, index) => (
-          <TransactionRow
-            key={item._id}
-            item={item}
-            currency={currency}
-            onEdit={onEdit}
-            onDelete={onDelete}
-            isNew={newIds.has(item._id)}
-            index={index}
-            selected={selectedIds.has(item._id)}
-            selectionMode={selectionMode}
-            onToggleSelect={toggle}
-            onStartSelect={selectOnly}
-          />
+        {loading ? <PageSkeleton variant="transactions" /> : transactionGroups.length ? transactionGroups.map(([monthKey, monthItems], groupIndex) => (
+          <div className="transaction-month-group" key={monthKey}>
+            <h2 className="transaction-month-heading">{monthKey === 'undated' ? 'Undated' : new Date(`${monthKey}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</h2>
+            {monthItems.map((item, index) => (
+              <TransactionRow
+                key={item._id}
+                item={item}
+                currency={currency}
+                onEdit={onEdit}
+                onDelete={onDelete}
+                isNew={newIds.has(item._id)}
+                index={groupIndex * 20 + index}
+                selected={selectedIds.has(item._id)}
+                selectionMode={selectionMode}
+                onToggleSelect={toggle}
+                onStartSelect={selectOnly}
+              />
+            ))}
+          </div>
         )) : <EmptyState text="No transactions match these filters" />}
         {hasMore && (
           <div ref={sentinelRef} className="infinite-scroll-sentinel" role="status" aria-live="polite">
@@ -797,17 +850,18 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
 }
 
 function Analytics({ currency, revision, dataCache, reducedMotion }) {
-  const cacheKey = 'analytics'
+  const cacheKey = 'analytics:all'
   const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
   const data = cachedEntry?.data || null
   const [error, setError] = useState('')
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
+  const [categoryMonth, setCategoryMonth] = useState('all')
   useEffect(() => {
     let active = true
     if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
     dataCache.fetchOnce(
       cacheKey,
-      () => api('/api/analytics').then((response) => response.json()),
+      () => api('/api/analytics?categoryPeriod=all').then((response) => response.json()),
       { revision: revisionNumber },
     ).then(() => {
       if (!active) return
@@ -821,42 +875,65 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
   if (!data) return <PageSkeleton variant="analytics" />
   const daily = data.daily.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
   const monthly = data.monthly.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
+  const categoryRows = categoryMonth === 'all' ? data.category : Object.entries(data.categoryByMonth?.[categoryMonth] || {}).map(([category, amountPaise]) => ({ category, amountPaise })).sort((a, b) => b.amountPaise - a.amountPaise)
+  const thisMonth = currentMonthKey()
+  const prevMonth = shiftMonthKey(thisMonth, -1)
+  const thisMonthSpend = monthly.find((row) => row.month === thisMonth)?.expense || 0
+  const prevMonthSpend = monthly.find((row) => row.month === prevMonth)?.expense || 0
+  const todayDay = Number(todayIso().slice(-2))
+  const thisMonthDays = daily.filter((row) => row.date.startsWith(thisMonth))
+  const highestDay = thisMonthDays.reduce((best, row) => row.expense > (best?.expense || 0) ? row : best, null)
+  const largestExpense = data.largestExpense
+  const necessityStats = ['essential', 'useful', 'avoidable'].map((necessity) => ({ necessity, amountPaise: data.necessity?.find((row) => row.necessity === necessity)?.amountPaise || 0 }))
+  const necessityTotal = necessityStats.reduce((sum, row) => sum + row.amountPaise, 0)
+  const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+  const fullDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+  const monthChange = thisMonthSpend - prevMonthSpend
+  const dailyTickCount = Math.min(5, daily.length)
+  const dailyTicks = daily.length < 2 ? daily.map((row) => row.date) : Array.from({ length: dailyTickCount }, (_, index) => daily[Math.round(index * (daily.length - 1) / (dailyTickCount - 1))].date)
   return (
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}><div><p>Insights</p><h1>Analytics</h1></div></header>
       {error && <div className="error-banner" role="alert">Could not refresh analytics. Showing the last saved view.</div>}
       <div className="analytics-grid">
-        <section className="analytics-panel editorial-card reveal" style={{ '--stagger': '50ms' }}>
-          <div className="panel-head"><div><span>Income vs expense</span><small>Monthly</small></div></div>
-          {monthly.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
-            <BarChart data={monthly} barCategoryGap="28%" margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
-              <XAxis dataKey="month" tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
-              <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
-              <Bar dataKey="income" fill="var(--income)" maxBarSize={36} radius={[9, 9, 3, 3]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
-              <Bar dataKey="expense" fill="var(--expense)" maxBarSize={36} radius={[9, 9, 3, 3]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
-            </BarChart>
-          </ResponsiveContainer></div> : <EmptyState />}
+        <section className="analytics-panel analytics-highlights editorial-card reveal" style={{ '--stagger': '50ms' }}>
+          <div className="panel-head"><div><span>Spending highlights</span><small>This month</small></div></div>
+          <div className="spending-stats-grid">
+            <div className="spending-stat"><span>Avg daily spend</span><strong>{formatMoney(todayDay ? thisMonthSpend * 100 / todayDay : 0, currency)}</strong><small>Month to date</small></div>
+            <div className="spending-stat"><span>Highest spending day</span><strong>{formatMoney((highestDay?.expense || 0) * 100, currency)}</strong><small>{highestDay ? shortDate(highestDay.date) : 'No spending yet'}</small></div>
+            <div className="spending-stat"><span>Largest single expense</span><strong>{largestExpense ? formatMoney(largestExpense.amountPaise, currency) : formatMoney(0, currency)}</strong><small>{largestExpense ? `${largestExpense.title || largestExpense.description || 'Expense'} · ${shortDate(toDateIso(largestExpense.transactionDate))}` : 'No expenses yet'}</small></div>
+            <div className="spending-stat"><span>Month over month</span><strong className={monthChange > 0 ? 'negative' : monthChange < 0 ? 'positive' : ''}>{monthChange > 0 ? '+' : monthChange < 0 ? '−' : ''}{formatMoney(Math.abs(monthChange) * 100, currency)}</strong><small>vs {formatMonthKey(prevMonth)}</small></div>
+          </div>
+          <div className="necessity-breakdown">
+            <div className="necessity-segmented-bar" role="img" aria-label={`Current month spending split: ${necessityStats.map((row) => `${row.necessity} ${necessityTotal ? Math.round(row.amountPaise / necessityTotal * 100) : 0}%`).join(', ')}`}>
+              {necessityStats.map((row) => <span key={row.necessity} className={`necessity-fill necessity-${row.necessity}`} style={{ width: `${necessityTotal ? row.amountPaise / necessityTotal * 100 : 0}%` }} />)}
+            </div>
+            <div className="necessity-breakdown-legend">{necessityStats.map((row) => <div key={row.necessity}><span><i className={`necessity-dot necessity-${row.necessity}`} />{row.necessity} · {necessityTotal ? Math.round(row.amountPaise / necessityTotal * 100) : 0}%</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>)}</div>
+          </div>
         </section>
         <section className="analytics-panel editorial-card reveal" style={{ '--stagger': '105ms' }}>
           <div className="panel-head"><div><span>Daily expenditure</span><small>Recent activity</small></div></div>
           {daily.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
             <LineChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -25 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
-              <XAxis dataKey="date" hide />
+              <XAxis dataKey="date" ticks={dailyTicks} padding={{ left: 8, right: 8 }} tickFormatter={shortDate} tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
-              <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
-              <Line type="monotone" dataKey="expense" stroke="var(--expense)" strokeWidth={2.5} dot={false} isAnimationActive={!reducedMotion} animationDuration={580} animationEasing="ease-out" />
+              <Tooltip wrapperClassName="chart-tooltip" cursor={false} allowEscapeViewBox={{ x: false, y: true }} labelFormatter={(value) => fullDate(String(value))} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
+              <Line type="monotone" dataKey="expense" stroke="var(--expense)" strokeWidth={2.5} dot={false} activeDot={{ r: 4, strokeWidth: 0 }} isAnimationActive={!reducedMotion} animationDuration={580} animationEasing="ease-out" />
             </LineChart>
           </ResponsiveContainer></div> : <EmptyState />}
         </section>
         <section className="analytics-category editorial-card reveal" style={{ '--stagger': '160ms' }}>
-          <div className="panel-head"><div><span>Category breakdown</span><small>All recorded spending</small></div></div>
-          {data.category.length ? data.category.map((row, index) => (
+          <div className="panel-head"><div><span>Spend by category</span><small>{categoryMonth === 'all' ? 'All recorded spending' : formatMonthKey(categoryMonth)}</small></div>
+            <select className="analytics-month-select" value={categoryMonth} onChange={(event) => setCategoryMonth(event.target.value)} aria-label="Filter category spending by month">
+              <option value="all">All time</option>
+              {(data.availableMonths || []).map((month) => <option key={month} value={month}>{formatMonthKey(month)}</option>)}
+            </select>
+          </div>
+          {categoryRows.length ? categoryRows.map((row, index) => (
             <div className="category-progress" key={row.category}>
               <div><span><i style={{ background: colors[index % colors.length] }} />{row.category}</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>
-              <div className="progress-track"><b style={{ width: `${Math.max(5, row.amountPaise / data.category[0].amountPaise * 100)}%`, background: colors[index % colors.length] }} /></div>
+              <div className="progress-track"><b style={{ width: `${Math.max(5, row.amountPaise / categoryRows[0].amountPaise * 100)}%`, background: colors[index % colors.length] }} /></div>
             </div>
           )) : <EmptyState />}
         </section>
@@ -874,12 +951,45 @@ const ACCENT_PRESETS = [
   { id: 'rose', label: 'Coral Rose', color: '#FB7185' },
 ]
 const VALID_ACCENT_IDS = new Set(ACCENT_PRESETS.map((preset) => preset.id))
-function readStoredAccent() {
-  const stored = localStorage.getItem('xpensivee-accent')
+function readStoredAccent(userId = '') {
+  const stored = (userId && localStorage.getItem(`xpensivee:${userId}:accent`)) || localStorage.getItem('xpensivee-accent')
   return stored && VALID_ACCENT_IDS.has(stored) ? stored : 'ivory'
 }
 
-function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, onLogout }) {
+function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, userName, email, onProfileSaved, onLogout }) {
+  const [profileName, setProfileName] = useState(userName || 'Personal')
+  const [profileEmail, setProfileEmail] = useState(email || '')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [profileFeedback, setProfileFeedback] = useState(null)
+  const [passwordFeedback, setPasswordFeedback] = useState(null)
+  const [profileBusy, setProfileBusy] = useState(false)
+  const [passwordBusy, setPasswordBusy] = useState(false)
+  async function saveProfile(event) {
+    event.preventDefault()
+    setProfileBusy(true); setProfileFeedback(null)
+    try {
+      const response = await api('/api/profile', { method: 'PUT', body: JSON.stringify({ action: 'profile', name: profileName, email: profileEmail }) })
+      const result = await response.json()
+      onProfileSaved?.(result)
+      setProfileFeedback({ ok: true, text: 'Profile saved.' })
+    } catch (err) { setProfileFeedback({ ok: false, text: err.message || 'Could not save profile.' }) }
+    finally { setProfileBusy(false) }
+  }
+  async function changePassword(event) {
+    event.preventDefault()
+    setPasswordFeedback(null)
+    if (newPassword.length < 4) { setPasswordFeedback({ ok: false, text: 'New password must be at least 4 characters.' }); return }
+    if (newPassword !== confirmPassword) { setPasswordFeedback({ ok: false, text: 'New passwords do not match.' }); return }
+    setPasswordBusy(true)
+    try {
+      await api('/api/profile', { method: 'PUT', body: JSON.stringify({ action: 'password', currentPassword, newPassword }) })
+      setCurrentPassword(''); setNewPassword(''); setConfirmPassword('')
+      setPasswordFeedback({ ok: true, text: 'Password updated.' })
+    } catch (err) { setPasswordFeedback({ ok: false, text: err.message || 'Could not update password.' }) }
+    finally { setPasswordBusy(false) }
+  }
   async function exportCsv() {
     const response = await api('/api/export')
     const blob = await response.blob()
@@ -895,6 +1005,22 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, o
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}><div><p>Preferences</p><h1>Settings</h1></div></header>
       <section className="settings-list reveal" style={{ '--stagger': '50ms' }}>
+        <div className="settings-profile-block">
+          <div className="settings-section-head"><h2>Profile &amp; Security</h2><span>Personal account</span></div>
+          <form className="settings-profile-form" onSubmit={saveProfile}>
+            <label><span>Name</span><input value={profileName} onChange={(event) => setProfileName(event.target.value)} maxLength={48} required /></label>
+            <label><span>Email <small>Optional</small></span><input type="email" value={profileEmail} onChange={(event) => setProfileEmail(event.target.value)} placeholder="you@example.com" /></label>
+            <button type="submit" className="secondary-button" disabled={profileBusy}>{profileBusy ? 'Saving…' : 'Save profile'}</button>
+            {profileFeedback && <span className={`settings-feedback${profileFeedback.ok ? ' is-success' : ' is-error'}`} role="status">{profileFeedback.text}</span>}
+          </form>
+          <form className="settings-password-form" onSubmit={changePassword}>
+            <label><span>Current password</span><input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required /></label>
+            <label><span>New password</span><input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" minLength={4} required /></label>
+            <label><span>Confirm new password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={4} required /></label>
+            <button type="submit" className="secondary-button" disabled={passwordBusy}>{passwordBusy ? 'Updating…' : 'Update password'}</button>
+            {passwordFeedback && <span className={`settings-feedback${passwordFeedback.ok ? ' is-success' : ' is-error'}`} role="status">{passwordFeedback.text}</span>}
+          </form>
+        </div>
         <div className="settings-row"><div><strong>Theme</strong><span>Choose your preferred appearance</span></div>
           <div className="segmented"><button className={theme === 'dark' ? 'active' : ''} onClick={() => setTheme('dark')}><Moon size={16} />Dark</button><button className={theme === 'light' ? 'active' : ''} onClick={() => setTheme('light')}><Sun size={16} />Light</button></div>
         </div>
@@ -928,7 +1054,7 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, o
           <select value={currency} onChange={(event) => setCurrency(event.target.value)}><option value="INR">INR · ₹</option><option value="USD">USD · $</option><option value="EUR">EUR · €</option></select>
         </div>
         <button className="settings-row settings-button" onClick={exportCsv}><div><strong>Export data</strong><span>Download all transactions as CSV</span></div><Download size={20} /></button>
-        <button className="settings-row settings-button" onClick={onLogout}><div><strong>Lock application</strong><span>Clear the current session</span></div><LogOut size={20} /></button>
+        <button className="settings-row settings-button" onClick={onLogout}><div><strong>Log out</strong><span>Sign out of this account</span></div><LogOut size={20} /></button>
       </section>
       <section className="app-info"><div className="brand-mark small"><img src="/icon.svg" alt="" /></div><div><strong>Xpensivee</strong><span>Personal finance tracker · Mobile PWA</span></div></section>
     </div>
@@ -1017,11 +1143,22 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
       setPendingAudio(capture)
     },
   }))
+  const autoStartRef = useRef(false)
+  useEffect(() => {
+    if (!autoStartVoice || !voiceSupported || autoStartRef.current) return
+    autoStartRef.current = true
+    const timer = window.setTimeout(() => {
+      setMode('voice')
+      voiceController.press()
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [autoStartVoice, voiceSupported, voiceController])
   const [preview, setPreview] = useState(item ? {
     amount: (item.amountPaise / 100).toFixed(2),
     type: item.type,
     title: item.title,
     category: item.category,
+    necessity: item.necessity || 'useful',
     description: item.description || '',
     transactionDate: new Date(item.transactionDate).toISOString().slice(0, 10),
   } : {
@@ -1029,6 +1166,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
     type: 'expense',
     title: '',
     category: 'Food & Dining',
+    necessity: 'useful',
     description: '',
     transactionDate: todayIso(),
   })
@@ -1112,7 +1250,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
           return {
             ...applied,
             type: transaction.type || '',
-            transactionDate: transaction.transactionDate || '',
+            transactionDate: transaction.transactionDate || todayIso(),
           }
         })
         setMode('manual')
@@ -1466,6 +1604,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
                     <label className={isSelected && (!draft.type || draft.reviewReasons?.includes('type')) ? 'field-uncertain' : ''}><span>Type</span><select value={draft.type} onChange={(event) => updateDraft(draft.id, 'type', event.target.value)} disabled={draft.saved || batchSaving || !isSelected}><option value="">Choose type</option><option value="expense">Expense</option><option value="income">Income</option></select></label>
                     <label className={isSelected && (!draft.transactionDate || draft.reviewReasons?.includes('date')) ? 'field-uncertain' : ''}><span>Date</span><DatePillInput value={draft.transactionDate} onChange={(value) => updateDraft(draft.id, 'transactionDate', value)} disabled={draft.saved || batchSaving || !isSelected} /></label>
                     <label><span>Category</span><select value={draft.category} onChange={(event) => updateDraft(draft.id, 'category', event.target.value)} disabled={draft.saved || batchSaving || !isSelected}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+                    <label className="review-necessity-field"><span>Necessity</span><NecessitySelector value={draft.necessity} onChange={(value) => updateDraft(draft.id, 'necessity', value)} disabled={draft.saved || batchSaving || !isSelected} /></label>
                     <label className="review-description">
                       <span>Notes / payment method</span>
                       <div className="input-with-mic">
@@ -1498,6 +1637,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
                 </div>
               </label>
               <label><span>Category</span><select value={preview.category} onChange={(event) => update('category', event.target.value)}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+              <label className="form-necessity-field"><span>Necessity</span><NecessitySelector value={preview.necessity} onChange={(value) => update('necessity', value)} /></label>
               <label><span>Date</span><DatePillInput value={preview.transactionDate} onChange={(value) => update('transactionDate', value)} /></label>
               <label>
                 <span>Notes</span>
@@ -1525,7 +1665,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
   )
 }
 
-function TopNavPill({ view, onNavigate, onAdd }) {
+function TopNavPill({ view, onNavigate, userName }) {
   const tabsRef = useRef(null)
   const tabRefs = useRef({})
   const [pill, setPill] = useState({ left: 0, width: 0, ready: false })
@@ -1568,7 +1708,7 @@ function TopNavPill({ view, onNavigate, onAdd }) {
             style={{ width: `${pill.width}px`, transform: `translateX(${pill.left}px)` }}
             aria-hidden="true"
           />
-          {navItems.map(({ id, label }) => (
+          {navItems.filter(({ id }) => id !== 'settings').map(({ id, label }) => (
             <button
               key={id}
               type="button"
@@ -1582,9 +1722,8 @@ function TopNavPill({ view, onNavigate, onAdd }) {
           ))}
         </nav>
         <div className="top-nav-actions">
-          <button type="button" className="top-nav-add" onClick={onAdd} aria-label="Add transaction">
-            <Plus size={16} strokeWidth={2.6} />
-            <span>Add</span>
+          <button type="button" className="top-nav-account" onClick={() => onNavigate('settings')} aria-label={`Account settings${userName ? ` for ${userName}` : ''}`} title={userName || 'Account settings'}>
+            {userName ? <span>{userName.trim().charAt(0).toUpperCase()}</span> : <UserRound size={19} />}
           </button>
         </div>
       </header>
@@ -1670,6 +1809,7 @@ function MobileDock({ view, onNavigate, onAdd, onHoldAdd }) {
 
 export default function App() {
   const [authenticated, setAuthenticated] = useState(false)
+  const [userId, setUserId] = useState('')
   const [authChecked, setAuthChecked] = useState(false)
   const [showSplash, setShowSplash] = useState(true)
   const [splashExiting, setSplashExiting] = useState(false)
@@ -1679,9 +1819,12 @@ export default function App() {
   const [dataCache] = useState(() => createDataCache({ staleTimeMs: 30_000 }))
   const [toast, setToast] = useState(null)
   const [userName, setUserName] = useState(() => localStorage.getItem('xpensivee-user-name') || '')
+  const [profileEmail, setProfileEmail] = useState('')
   const [currency, setCurrency] = useState(() => localStorage.getItem('xpensivee-currency') || 'INR')
   const [theme, setTheme] = useState(() => localStorage.getItem('xpensivee-theme') || 'dark')
   const [accent, setAccent] = useState(readStoredAccent)
+  const [fabHidden, setFabHidden] = useState(false)
+  const [fabHovered, setFabHovered] = useState(false)
   const reducedMotion = usePrefersReducedMotion()
 
   useEffect(() => {
@@ -1693,16 +1836,33 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#09090b' : '#f5f7fa')
-    localStorage.setItem('xpensivee-theme', theme)
-  }, [theme])
+    if (userId) localStorage.setItem(`xpensivee:${userId}:theme`, theme)
+  }, [theme, userId])
   useEffect(() => {
     document.documentElement.dataset.accent = accent
-    localStorage.setItem('xpensivee-accent', accent)
-  }, [accent])
-  useEffect(() => { localStorage.setItem('xpensivee-currency', currency) }, [currency])
+    if (userId) localStorage.setItem(`xpensivee:${userId}:accent`, accent)
+  }, [accent, userId])
+  useEffect(() => { if (userId) localStorage.setItem(`xpensivee:${userId}:currency`, currency) }, [currency, userId])
+  const activateAccount = useCallback((account) => {
+    const nextId = String(account.userId || '')
+    setUserId(nextId)
+    setUserName(account.userName || '')
+    setProfileEmail(account.email || '')
+    setTheme(localStorage.getItem(`xpensivee:${nextId}:theme`) || localStorage.getItem('xpensivee-theme') || 'dark')
+    setAccent(readStoredAccent(nextId))
+    setCurrency(localStorage.getItem(`xpensivee:${nextId}:currency`) || localStorage.getItem('xpensivee-currency') || 'INR')
+    setView('dashboard')
+    setModal(null)
+    dataCache.clear()
+    revision.invalidate()
+    setAuthenticated(true)
+  }, [dataCache, revision])
   useEffect(() => {
     let timer
-    api('/api/auth').then((response) => response.json()).then((data) => setAuthenticated(Boolean(data.authenticated)))
+    api('/api/auth').then((response) => response.json()).then((data) => {
+      if (data.authenticated && data.userId) activateAccount(data)
+      else setAuthenticated(false)
+    })
       .catch((error) => setAuthenticated(error.message === 'developmentMode'))
       .finally(() => {
         setAuthChecked(true)
@@ -1715,6 +1875,29 @@ export default function App() {
         }
       })
     return () => { if (timer) window.clearTimeout(timer) }
+  }, [activateAccount])
+  useEffect(() => {
+    let frame = 0
+    let previousY = window.scrollY
+    let decisionY = previousY
+    const onScroll = () => {
+      if (frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        const y = window.scrollY
+        const atBottom = window.innerHeight + y >= document.documentElement.scrollHeight - 4
+        if (y < 40 || atBottom) {
+          setFabHidden(false)
+          decisionY = y
+        } else if (Math.abs(y - decisionY) >= 14) {
+          setFabHidden(y > previousY)
+          decisionY = y
+        }
+        previousY = y
+      })
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => { window.removeEventListener('scroll', onScroll); if (frame) window.cancelAnimationFrame(frame) }
   }, [])
 
   async function confirmDelete(item) {
@@ -1764,12 +1947,13 @@ export default function App() {
   async function logout() {
     try { await api('/api/logout', { method: 'POST' }) } catch {}
     dataCache.clear()
+    setUserId('')
     setAuthenticated(false)
   }
   if (!authChecked) return <SplashScreen />
   if (!authenticated) return (
     <>
-      <Login initialName={userName} onLogin={(nextName) => { if (nextName) setUserName(nextName); setAuthenticated(true) }} />
+      <Login onLogin={activateAccount} />
       {showSplash && <SplashScreen exiting={splashExiting} />}
     </>
   )
@@ -1782,16 +1966,20 @@ export default function App() {
         <span className="glow-orb orb-slate" />
         <span className="glow-orb orb-indigo" />
       </div>
-      <TopNavPill view={view} onNavigate={setView} onAdd={() => setModal({})} />
-      <main className="main-content">
+      <TopNavPill view={view} onNavigate={setView} userName={userName} />
+      <button type="button" className="mobile-account-button" onClick={() => setView('settings')} aria-label={`Account settings${userName ? ` for ${userName}` : ''}`}>
+        {userName ? userName.trim().charAt(0).toUpperCase() : <UserRound size={19} />}
+      </button>
+      <main className={`main-content${fabHovered ? ' has-fab-depth' : ''}`}>
         <div key={view} className="page-transition">
-          {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} onOpenSettings={() => setView('settings')} />}
+          {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} />}
           {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onEdit={(item) => setModal(item)} onDelete={confirmDelete} onBulkDelete={confirmBulkDelete} />}
           {view === 'owes' && <OwesView api={api} currency={currency} dataCache={dataCache} revision={revision} InlineMicButton={InlineMicButton} DatePillInput={DatePillInput} onNotify={setToast} />}
           {view === 'analytics' && <Analytics currency={currency} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} />}
-          {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} accent={accent} setAccent={setAccent} onLogout={logout} />}
+          {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} accent={accent} setAccent={setAccent} userName={userName} email={profileEmail} onProfileSaved={(profile) => { setUserName(profile.userName); setProfileEmail(profile.email); localStorage.setItem('xpensivee-user-name', profile.userName) }} onLogout={logout} />}
         </div>
       </main>
+      <button type="button" className={`desktop-add-fab${showSplash ? '' : ' is-ready'}${fabHidden ? ' is-hidden' : ''}`} onClick={() => setModal({})} onPointerEnter={() => setFabHovered(true)} onPointerLeave={() => setFabHovered(false)} onFocus={() => setFabHovered(true)} onBlur={() => setFabHovered(false)} aria-label="Add transaction"><Plus size={18} strokeWidth={2.6} /><span>Add</span></button>
       <MobileDock view={view} onNavigate={setView} onAdd={() => setModal({})} onHoldAdd={() => setModal({ autoStartVoice: true })} />
       {modal && <AddModal item={modal._id ? modal : null} autoStartVoice={Boolean(modal.autoStartVoice)} onClose={() => setModal(null)} onSaved={saved} />}
       {toast && <div className={`toast glass-surface ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}>{toast.message}</div>}
