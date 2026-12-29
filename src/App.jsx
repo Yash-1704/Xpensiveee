@@ -303,22 +303,29 @@ function TransactionRow({
   const holdTimerRef = useRef(null)
   const startPosRef = useRef(null)
   const longPressedRef = useRef(false)
+  const swipedRef = useRef(false)
+  const axisRef = useRef(null)
+  const [dragX, setDragX] = useState(0)
+  const [dragging, setDragging] = useState(false)
 
   function cancelHold() {
     if (holdTimerRef.current) {
       window.clearTimeout(holdTimerRef.current)
       holdTimerRef.current = null
     }
-    startPosRef.current = null
   }
 
   function handlePointerDown(event) {
     if (event.button !== 0 || event.target.closest('button')) return
     longPressedRef.current = false
+    swipedRef.current = false
+    axisRef.current = null
     startPosRef.current = { x: event.clientX, y: event.clientY }
     holdTimerRef.current = window.setTimeout(() => {
       holdTimerRef.current = null
       longPressedRef.current = true
+      setDragX(0)
+      setDragging(false)
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
         try { navigator.vibrate(12) } catch {}
       }
@@ -327,9 +334,38 @@ function TransactionRow({
   }
 
   function handlePointerMove(event) {
-    if (!holdTimerRef.current || !startPosRef.current) return
-    const dist = Math.hypot(event.clientX - startPosRef.current.x, event.clientY - startPosRef.current.y)
+    if (!startPosRef.current) return
+    const dx = event.clientX - startPosRef.current.x
+    const dy = event.clientY - startPosRef.current.y
+    const dist = Math.hypot(dx, dy)
     if (dist > 8) cancelHold()
+    if (selectionMode) return
+
+    if (!axisRef.current && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      axisRef.current = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+    }
+    if (axisRef.current === 'x') {
+      swipedRef.current = true
+      setDragging(true)
+      const clamped = Math.max(-110, Math.min(110, dx))
+      setDragX(clamped)
+    }
+  }
+
+  function finishPointer() {
+    cancelHold()
+    if (axisRef.current === 'x' && !selectionMode) {
+      const threshold = 72
+      if (dragX >= threshold) {
+        onEdit(item)
+      } else if (dragX <= -threshold) {
+        onDelete(item)
+      }
+    }
+    startPosRef.current = null
+    axisRef.current = null
+    setDragging(false)
+    setDragX(0)
   }
 
   function handleRowClick(event) {
@@ -338,45 +374,79 @@ function TransactionRow({
       longPressedRef.current = false
       return
     }
+    if (swipedRef.current) {
+      swipedRef.current = false
+      return
+    }
     if (selectionMode || event.shiftKey || event.ctrlKey || event.metaKey) {
       onToggleSelect?.(item._id)
+    } else {
+      onEdit(item)
+    }
+  }
+
+  function handleKeyDown(event) {
+    if (event.target.closest('button')) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      if (selectionMode) onToggleSelect?.(item._id)
+      else onEdit(item)
+    } else if (event.key === 'Delete' && !selectionMode) {
+      event.preventDefault()
+      onDelete(item)
     }
   }
 
   return (
-    <div
-      className={`transaction-row${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
-      style={{ '--row-delay': `${Math.min(index, 6) * 40}ms` }}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={cancelHold}
-      onPointerCancel={cancelHold}
-      onClick={handleRowClick}
-    >
-      <div className="row-select-wrap">
-        <div className={`category-dot ${item.type === 'income' ? 'income' : ''}`}>{item.category?.charAt(0) || 'O'}</div>
-        <button
-          type="button"
-          className="row-select-check"
-          aria-label={selected ? `Deselect ${item.title}` : `Select ${item.title}`}
-          aria-pressed={selected}
-          onClick={(event) => {
-            event.stopPropagation()
-            onToggleSelect?.(item._id)
-          }}
-        >
-          {selected && <Check size={14} strokeWidth={3} />}
-        </button>
+    <div className="swipe-row">
+      <div className="swipe-bg" aria-hidden="true">
+        <span className="swipe-bg-edit" style={{ opacity: dragX > 8 ? Math.min(1, dragX / 68) : 0 }}>
+          <Pencil size={15} /><span>Edit</span>
+        </span>
+        <span className="swipe-bg-delete" style={{ opacity: dragX < -8 ? Math.min(1, Math.abs(dragX) / 68) : 0 }}>
+          <span>Delete</span><Trash2 size={15} />
+        </span>
       </div>
-      <div className="transaction-main">
-        <strong>{item.title}</strong>
-        <span>{item.category} · <span className={isTodayDate(item.transactionDate) ? 'date-today' : undefined}>{formatHumanDate(item.transactionDate)}</span></span>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label={`${item.title}, ${item.type === 'income' ? 'plus' : 'minus'} ${formatMoney(item.amountPaise, currency)}. Click or swipe right to edit, swipe left to delete.`}
+        className={`transaction-row${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
+        style={{
+          '--row-delay': `${Math.min(index, 6) * 40}ms`,
+          transform: dragX ? `translate3d(${dragX}px, 0, 0)` : undefined,
+          transition: dragging ? 'none' : 'transform 220ms cubic-bezier(.22, 1, .36, 1), background 140ms ease',
+        }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishPointer}
+        onPointerCancel={finishPointer}
+        onClick={handleRowClick}
+        onKeyDown={handleKeyDown}
+      >
+        <div className="row-select-wrap">
+          <div className={`category-dot ${item.type === 'income' ? 'income' : ''}`}>{item.category?.charAt(0) || 'O'}</div>
+          <button
+            type="button"
+            className="row-select-check"
+            aria-label={selected ? `Deselect ${item.title}` : `Select ${item.title}`}
+            aria-pressed={selected}
+            onClick={(event) => {
+              event.stopPropagation()
+              onToggleSelect?.(item._id)
+            }}
+          >
+            {selected && <Check size={14} strokeWidth={3} />}
+          </button>
+        </div>
+        <div className="transaction-main">
+          <strong>{item.title}</strong>
+          <span>{item.category} · <span className={isTodayDate(item.transactionDate) ? 'date-today' : undefined}>{formatHumanDate(item.transactionDate)}</span></span>
+        </div>
+        <div className={`transaction-amount ${item.type}`}>
+          {item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}
+        </div>
       </div>
-      <div className={`transaction-amount ${item.type}`}>
-        {item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}
-      </div>
-      <button className="icon-button row-action" aria-label={`Edit ${item.title}`} onClick={() => onEdit(item)}><Pencil size={15} /></button>
-      <button className="icon-button row-action danger" aria-label={`Delete ${item.title}`} onClick={() => onDelete(item)}><Trash2 size={15} /></button>
     </div>
   )
 }
@@ -513,6 +583,16 @@ function Dashboard({ currency, userName, onEdit, onDelete, onBulkDelete, onAdd, 
       </div>
       <section className="recent-section reveal" style={{ '--stagger': '210ms' }}>
         <div className="panel-head"><div><span>Recent transactions</span><small>Latest activity</small></div></div>
+        <SelectionBar
+          count={selectedIds.size}
+          totalCount={data.recent.length}
+          onSelectAll={() => selectAll(data.recent.map((row) => row._id))}
+          onClear={clear}
+          onDeleteSelected={async () => {
+            const ok = await onBulkDelete([...selectedIds])
+            if (ok) clear()
+          }}
+        />
         <div className="transaction-group">
           {data.recent.length ? data.recent.map((item, index) => (
             <TransactionRow
@@ -531,16 +611,6 @@ function Dashboard({ currency, userName, onEdit, onDelete, onBulkDelete, onAdd, 
           )) : <EmptyState text="Your first entry will show up here." onAction={onAdd} />}
         </div>
       </section>
-      <SelectionBar
-        count={selectedIds.size}
-        totalCount={data.recent.length}
-        onSelectAll={() => selectAll(data.recent.map((row) => row._id))}
-        onClear={clear}
-        onDeleteSelected={async () => {
-          const ok = await onBulkDelete([...selectedIds])
-          if (ok) clear()
-        }}
-      />
     </div>
   )
 }
@@ -605,6 +675,16 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, onOpenOwes, re
         <DatePillInput value={filters.to} onChange={(value) => updateFilter('to', value)} placeholder="To date" ariaLabel="To date" />
       </section>
       {error && <div className="error-banner" role="alert">{error}</div>}
+      <SelectionBar
+        count={selectedIds.size}
+        totalCount={items.length}
+        onSelectAll={() => selectAll(items.map((row) => row._id))}
+        onClear={clear}
+        onDeleteSelected={async () => {
+          const ok = await onBulkDelete([...selectedIds])
+          if (ok) clear()
+        }}
+      />
       <section className="transaction-list transaction-group reveal" style={{ '--stagger': '90ms' }}>
         {loading ? <PageSkeleton variant="transactions" /> : items.length ? items.map((item, index) => (
           <TransactionRow
@@ -627,16 +707,6 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, onOpenOwes, re
           <button className="icon-button" disabled={page >= pages} onClick={() => { knownIdsRef.current = null; setPageState({ page: page + 1, revision: revisionNumber }) }}><ChevronRight size={18} /></button>
         </div>}
       </section>
-      <SelectionBar
-        count={selectedIds.size}
-        totalCount={items.length}
-        onSelectAll={() => selectAll(items.map((row) => row._id))}
-        onClear={clear}
-        onDeleteSelected={async () => {
-          const ok = await onBulkDelete([...selectedIds])
-          if (ok) clear()
-        }}
-      />
     </div>
   )
 }
