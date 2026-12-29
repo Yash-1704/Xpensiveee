@@ -19,7 +19,7 @@ Return ONLY valid JSON with this exact shape:
 {"owes":[{"direction":"i_owe|they_owe|null","personName":string,"amount":number|null,"note":string,"date":"YYYY-MM-DD or null","needsReview":boolean,"reviewReasons":string[]}]}
 Rules:
 - "i_owe" means the speaker owes money to the person (e.g., "I owe 70 to Shreyas", "borrowed 200 from Rahul", "Shreyas paid for me 150").
-- "they_owe" means the person owes money to the speaker (e.g., "Shreyas owes me 90", "lent 500 to Aman", "I paid for Rahul 120").
+- "they_owe" means the person owes money to the speaker (e.g., "Shreyas owes me 90", "lent 500 to Aman", "lending money to Suresh 50", "gave Suresh 50", "I paid for Rahul 120").
 - Match personName to one of the known people above (case-insensitively) if it clearly refers to the same person, preserving their exact spelling.
 - Amount is in INR rupees (NOT paise). Preserve exact decimals (e.g. 70.50 -> 70.5). NEVER round or invent an amount.
 - Handle Indian English and Hinglish expressions: "paanch sau" = 500, "sau" = 100, "dedh sau" = 150, "dhai sau" = 250, "hazaar" = 1000, "pachaas" = 50.

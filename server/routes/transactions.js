@@ -12,6 +12,24 @@ export default async function handler(req, res) {
     const db = await getDb()
     const collection = db.collection('transactions')
 
+    if (req.method === 'PUT' && req.body?.action === 'group') {
+      const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(String))]
+      const groupTitle = String(req.body.groupTitle || '').trim()
+      if (ids.length < 2 || ids.length > 100 || ids.some((id) => !ObjectId.isValid(id))) return res.status(400).json({ error: 'Choose between 2 and 100 transactions.' })
+      if (!groupTitle || groupTitle.length > 80) return res.status(400).json({ error: 'Group name must be 1 to 80 characters.' })
+      const groupId = new ObjectId().toHexString()
+      const result = await collection.updateMany({ ownerId: req.userId, _id: { $in: ids.map((id) => new ObjectId(id)) } }, { $set: { groupId, groupTitle, updatedAt: new Date() } })
+      if (result.matchedCount !== ids.length) return res.status(404).json({ error: 'One or more transactions were not found.' })
+      return res.status(200).json({ groupId, groupTitle, count: result.modifiedCount })
+    }
+
+    if (req.method === 'PUT' && req.body?.action === 'ungroup') {
+      const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(String))]
+      if (!ids.length || ids.length > 100 || ids.some((id) => !ObjectId.isValid(id))) return res.status(400).json({ error: 'Choose valid transactions to ungroup.' })
+      const result = await collection.updateMany({ ownerId: req.userId, _id: { $in: ids.map((id) => new ObjectId(id)) } }, { $unset: { groupId: '', groupTitle: '' }, $set: { updatedAt: new Date() } })
+      return res.status(200).json({ count: result.modifiedCount })
+    }
+
     if (req.method === 'GET') {
       const { page = '1', limit = '30', search = '', type = '', category = '', from = '', to = '' } = req.query
       if (!/^\d+$/.test(String(page)) || !/^\d+$/.test(String(limit))) {
@@ -79,6 +97,9 @@ export default async function handler(req, res) {
       } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
       const result = await collection.findOneAndUpdate({ _id: id, ownerId: req.userId }, { $set: update }, { returnDocument: 'after' })
       if (!result) return res.status(404).json({ error: 'Transaction not found' })
+      if (result.linkedOweId && ObjectId.isValid(result.linkedOweId)) {
+        await db.collection('owes').updateOne({ _id: new ObjectId(result.linkedOweId), ownerId: req.userId }, { $set: { amountPaise, note: update.description, date: update.transactionDate.toISOString().slice(0, 10), updatedAt: now } })
+      }
       return res.status(200).json(result)
     }
 
@@ -89,8 +110,11 @@ export default async function handler(req, res) {
         if (!ObjectId.isValid(req.query.id)) return res.status(400).json({ error: 'Invalid transaction id' })
         id = new ObjectId(req.query.id)
       } catch { return res.status(400).json({ error: 'Invalid transaction id' }) }
+      const existing = await collection.findOne({ _id: id, ownerId: req.userId }, { projection: { linkedOweId: 1 } })
       const result = await collection.deleteOne({ _id: id, ownerId: req.userId })
       if (!result.deletedCount) return res.status(404).json({ error: 'Transaction not found' })
+      const linkedOweId = existing?.linkedOweId
+      if (linkedOweId && ObjectId.isValid(linkedOweId)) await db.collection('owes').deleteOne({ _id: new ObjectId(linkedOweId), ownerId: req.userId })
       return res.status(200).json({ deleted: true })
     }
 

@@ -71,6 +71,9 @@ export default async function handler(req, res) {
     if (req.method === 'DELETE') {
       const id = req.query.id
       if (!id || !ObjectId.isValid(id)) return res.status(400).json({ error: 'Invalid person id.' })
+      const personOwes = await owesCol.find({ personId: id, ownerId }, { projection: { _id: 1 } }).toArray()
+      const oweIds = personOwes.map((entry) => String(entry._id))
+      if (oweIds.length) await db.collection('transactions').deleteMany({ ownerId, linkedOweId: { $in: oweIds } })
       await owesCol.deleteMany({ personId: id, ownerId })
       const result = await peopleCol.deleteOne({ _id: new ObjectId(id), ownerId })
       if (!result.deletedCount) return res.status(404).json({ error: 'Person not found.' })

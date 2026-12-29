@@ -10,7 +10,7 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
   try {
     const collection = (await getDb()).collection('transactions')
-    const owner = { ownerId: req.userId }
+    const owner = { ownerId: req.userId, isSettled: { $ne: true } }
     const now = new Date()
     const india = indiaNowParts(now)
     let periodYear = india.year

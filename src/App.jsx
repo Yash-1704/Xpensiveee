@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   BarChart3, Calendar, Check, ChevronLeft, ChevronRight, Download, ImagePlus, LayoutDashboard,
-  Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, Users, WalletCards,
+  Layers3, Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, Users, WalletCards,
   X, Pencil, Sparkles, LogOut, UserRound,
 } from 'lucide-react'
 import {
@@ -283,7 +283,7 @@ function useMultiSelect() {
   return { selectedIds, selectionMode, toggle, selectOnly, selectAll, clear }
 }
 
-function SelectionBar({ count, totalCount, onSelectAll, onClear, onDeleteSelected }) {
+function SelectionBar({ count, totalCount, onSelectAll, onClear, onDeleteSelected, onGroup }) {
   if (count === 0) return null
   const allSelected = totalCount > 0 && count >= totalCount
   return (
@@ -296,6 +296,7 @@ function SelectionBar({ count, totalCount, onSelectAll, onClear, onDeleteSelecte
         <button type="button" className="selection-bar-btn danger" onClick={onDeleteSelected}>
           <Trash2 size={14} /><span>Delete ({count})</span>
         </button>
+        {count >= 2 && <button type="button" className="selection-bar-btn" onClick={onGroup}><Layers3 size={14} /><span>Group</span></button>}
         <button type="button" className="selection-bar-btn" onClick={onClear}>Done</button>
       </div>
     </div>
@@ -462,7 +463,7 @@ function TransactionRow({
         role="button"
         tabIndex={0}
         aria-label={`${item.title}, ${item.type === 'income' ? 'plus' : 'minus'} ${formatMoney(item.amountPaise, currency)}. Click or swipe right to edit, swipe left to delete.`}
-        className={`transaction-row necessity-${item.necessity || 'useful'}${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
+        className={`transaction-row necessity-${item.necessity || 'useful'}${item.linkedOweId ? ' lending-row' : ''}${item.isSettled ? ' lending-settled' : ''}${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
         style={{
           '--row-delay': `${Math.min(index, 6) * 40}ms`,
           transform: dragX ? `translate3d(${dragX}px, 0, 0)` : 'translate3d(0, 0, 0)',
@@ -494,9 +495,10 @@ function TransactionRow({
           <strong>{item.title}</strong>
           <span>{item.category}</span>
           <span className={`transaction-date${isTodayDate(item.transactionDate) ? ' date-today' : ''}`}>{formatHumanDate(item.transactionDate)}</span>
+          {item.linkedOweId && <span className={`lending-status${item.isSettled ? ' is-settled' : ''}`}>{item.isSettled ? 'Settled' : 'Pending Owe'}</span>}
         </div>
         <div className={`transaction-amount ${item.type}`}>
-          {item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}
+          <span>{item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}</span>
         </div>
       </div>
     </div>
@@ -577,7 +579,7 @@ function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
     amount: row.amountPaise / 100,
   }))
   return (
-    <div className="page-stack">
+    <div className="page-stack dashboard-page">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}>
         <div><p>{userName ? `Hi, ${userName}` : 'Your money, at a glance'}</p><h1>Overview</h1></div>
       </header>
@@ -598,12 +600,12 @@ function Dashboard({ currency, userName, revision, dataCache, reducedMotion }) {
           <div className="panel-head"><div><span>Spending trend</span><small>Last 6 months</small></div></div>
           {months.length ? (
             <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%">
-              <BarChart data={months} barCategoryGap="36%" margin={{ top: 8, right: 6, bottom: 0, left: -24 }}>
+              <BarChart data={months} barCategoryGap={months.length <= 3 ? '22%' : months.length <= 6 ? '28%' : '36%'} margin={{ top: 8, right: 6, bottom: 0, left: -24 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="name" tick={{ fill: 'var(--muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
                 <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} cursor={false} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
-                <Bar dataKey="amount" fill="var(--brand)" maxBarSize={42} radius={[10, 10, 4, 4]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
+                <Bar dataKey="amount" fill="var(--brand)" barSize={months.length <= 3 ? 82 : months.length <= 6 ? 52 : 30} radius={[10, 10, 4, 4]} isAnimationActive={!reducedMotion} animationDuration={520} animationEasing="ease-out" />
               </BarChart>
             </ResponsiveContainer></div>
           ) : <EmptyState text="Log an expense to start your spending trend." />}
@@ -692,6 +694,7 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const [limit, setLimit] = useState(20)
   const [loadingMore, setLoadingMore] = useState(false)
+  const [expandedGroups, setExpandedGroups] = useState(() => new Set())
   const sentinelRef = useRef(null)
   const thisMonth = useMemo(currentMonthKey, [])
   const monthOptions = useMemo(() => {
@@ -721,8 +724,14 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
   const loading = !cachedEntry?.data && limit === 20
   const transactionGroups = useMemo(() => {
     const groups = new Map()
+    const bundleMonths = new Map()
     for (const item of items) {
+      if (!item.groupId) continue
       const monthKey = toDateIso(item.transactionDate).slice(0, 7) || 'undated'
+      if (!bundleMonths.has(item.groupId) || monthKey > bundleMonths.get(item.groupId)) bundleMonths.set(item.groupId, monthKey)
+    }
+    for (const item of items) {
+      const monthKey = item.groupId ? bundleMonths.get(item.groupId) : (toDateIso(item.transactionDate).slice(0, 7) || 'undated')
       if (!groups.has(monthKey)) groups.set(monthKey, [])
       groups.get(monthKey).push(item)
     }
@@ -782,6 +791,28 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
     setLimit(20)
     setFilters((current) => ({ ...current, [key]: value }))
   }
+  async function groupSelected() {
+    const ids = [...selectedIds]
+    const groupTitle = window.prompt('Name this transaction group')?.trim()
+    if (!groupTitle) return
+    try {
+      await api('/api/transactions', { method: 'PUT', body: JSON.stringify({ action: 'group', ids, groupTitle }) })
+      clear()
+      dataCache.invalidateAll()
+      revision.invalidate()
+    } catch (error) {
+      window.alert(error.message || 'Could not group transactions')
+    }
+  }
+  async function ungroup(items) {
+    try {
+      await api('/api/transactions', { method: 'PUT', body: JSON.stringify({ action: 'ungroup', ids: items.map((item) => item._id) }) })
+      dataCache.invalidateAll()
+      revision.invalidate()
+    } catch (error) {
+      window.alert(error.message || 'Could not ungroup transactions')
+    }
+  }
   return (
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}>
@@ -817,26 +848,34 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
           const ok = await onBulkDelete([...selectedIds])
           if (ok) clear()
         }}
+        onGroup={groupSelected}
       />
       <section className="transaction-list transaction-group reveal" style={{ '--stagger': '90ms' }}>
         {loading ? <PageSkeleton variant="transactions" /> : transactionGroups.length ? transactionGroups.map(([monthKey, monthItems], groupIndex) => (
           <div className="transaction-month-group" key={monthKey}>
             <h2 className="transaction-month-heading">{monthKey === 'undated' ? 'Undated' : new Date(`${monthKey}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</h2>
-            {monthItems.map((item, index) => (
-              <TransactionRow
-                key={item._id}
-                item={item}
-                currency={currency}
-                onEdit={onEdit}
-                onDelete={onDelete}
-                isNew={newIds.has(item._id)}
-                index={groupIndex * 20 + index}
-                selected={selectedIds.has(item._id)}
-                selectionMode={selectionMode}
-                onToggleSelect={toggle}
-                onStartSelect={selectOnly}
-              />
-            ))}
+            {(() => {
+              const rendered = []
+              const seenGroups = new Set()
+              monthItems.forEach((item, index) => {
+                if (!item.groupId || !item.groupTitle) {
+                  rendered.push(<TransactionRow key={item._id} item={item} currency={currency} onEdit={onEdit} onDelete={onDelete} isNew={newIds.has(item._id)} index={groupIndex * 20 + index} selected={selectedIds.has(item._id)} selectionMode={selectionMode} onToggleSelect={toggle} onStartSelect={selectOnly} />)
+                  return
+                }
+                if (seenGroups.has(item.groupId)) return
+                seenGroups.add(item.groupId)
+                const children = monthItems.filter((row) => row.groupId === item.groupId)
+                const expanded = expandedGroups.has(item.groupId)
+                const totalPaise = children.reduce((sum, row) => sum + (row.type === 'income' ? row.amountPaise : -row.amountPaise), 0)
+                rendered.push(<div className={`transaction-bundle${expanded ? ' is-expanded' : ''}`} key={`bundle-${item.groupId}`}>
+                  <button type="button" className="bundle-header" aria-expanded={expanded} onClick={() => setExpandedGroups((current) => { const next = new Set(current); if (next.has(item.groupId)) next.delete(item.groupId); else next.add(item.groupId); return next })}>
+                    <span className="bundle-icon"><Layers3 size={17} /></span><span className="bundle-main"><strong>{item.groupTitle}</strong><small>{children.length} items · {formatHumanDate(item.transactionDate)}</small></span><strong className="bundle-total">{formatMoney(totalPaise, currency)}</strong><ChevronRight className="bundle-chevron" size={17} />
+                  </button>
+                  <div className="bundle-body" aria-hidden={!expanded}><div className="bundle-children">{children.map((child, childIndex) => <TransactionRow key={child._id} item={child} currency={currency} onEdit={onEdit} onDelete={onDelete} isNew={newIds.has(child._id)} index={groupIndex * 20 + index + childIndex} selected={selectedIds.has(child._id)} selectionMode={selectionMode} onToggleSelect={toggle} onStartSelect={selectOnly} />)}</div><button type="button" className="bundle-ungroup" onClick={() => ungroup(children)}>Ungroup</button></div>
+                </div>)
+              })
+              return rendered
+            })()}
           </div>
         )) : <EmptyState text="No transactions match these filters" />}
         {hasMore && (
@@ -1233,6 +1272,22 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
     if (!description) { extractionGate.finish(); setError('Describe the transaction first'); return }
     setLoading(true); setError(''); setVoiceStage('extracting')
     try {
+      if (/\b(?:lend(?:ing|ed)?|gave|give|owes? me)\b/i.test(description)) {
+        try {
+          const oweResponse = await api('/api/extract-owes', { method: 'POST', body: JSON.stringify({ text: description, existingPeople: [] }) })
+          const oweResult = await oweResponse.json()
+          const lendings = (oweResult.owes || []).filter((entry) => entry.direction === 'they_owe' && entry.personName && Number(entry.amount) > 0)
+          if (lendings.length && lendings.length === (oweResult.owes || []).length) {
+            for (const entry of lendings) {
+              await api('/api/owes', { method: 'POST', body: JSON.stringify({ direction: 'they_owe', personName: entry.personName, amountPaise: Math.round(Number(entry.amount) * 100), note: entry.note || '', date: entry.date || todayIso() }) })
+            }
+            onSaved({ count: lendings.length })
+            return
+          }
+        } catch {
+          // Keep the normal transaction extraction path available when IOU extraction is unavailable.
+        }
+      }
       const extracted = await requestExtraction(description, (path, reqOptions) => api(path, {
         ...reqOptions,
         signal: AbortSignal.timeout(15000),
@@ -1270,7 +1325,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
       setLoading(false)
       setVoiceStage('idle')
     }
-  }, [extractionGate])
+  }, [extractionGate, onSaved])
 
   const processAudio = useCallback(async (capture) => {
     if (!capture?.blob) return
@@ -1979,7 +2034,7 @@ export default function App() {
           {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} accent={accent} setAccent={setAccent} userName={userName} email={profileEmail} onProfileSaved={(profile) => { setUserName(profile.userName); setProfileEmail(profile.email); localStorage.setItem('xpensivee-user-name', profile.userName) }} onLogout={logout} />}
         </div>
       </main>
-      <button type="button" className={`desktop-add-fab${showSplash ? '' : ' is-ready'}${fabHidden ? ' is-hidden' : ''}`} onClick={() => setModal({})} onPointerEnter={() => setFabHovered(true)} onPointerLeave={() => setFabHovered(false)} onFocus={() => setFabHovered(true)} onBlur={() => setFabHovered(false)} aria-label="Add transaction"><Plus size={18} strokeWidth={2.6} /><span>Add</span></button>
+      <button type="button" className={`desktop-add-fab${showSplash ? '' : ' is-ready'}${fabHidden ? ' is-hidden' : ''}`} onClick={() => setModal({})} onPointerEnter={() => setFabHovered(true)} onPointerLeave={() => setFabHovered(false)} onFocus={() => setFabHovered(true)} onBlur={() => setFabHovered(false)} aria-label="Add transaction"><Plus size={20} strokeWidth={2.8} /><span aria-hidden="true"><i>A</i><i>d</i><i>d</i></span></button>
       <MobileDock view={view} onNavigate={setView} onAdd={() => setModal({})} onHoldAdd={() => setModal({ autoStartVoice: true })} />
       {modal && <AddModal item={modal._id ? modal : null} autoStartVoice={Boolean(modal.autoStartVoice)} onClose={() => setModal(null)} onSaved={saved} />}
       {toast && <div className={`toast glass-surface ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}>{toast.message}</div>}

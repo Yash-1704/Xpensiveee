@@ -78,7 +78,26 @@ export default async function handler(req, res) {
         updatedAt: now,
       }
       const result = await owesCol.insertOne(doc)
-      return res.status(201).json({ ...doc, _id: String(result.insertedId) })
+      const oweId = String(result.insertedId)
+      let linkedTransactionId = null
+      if (doc.direction === 'they_owe') {
+        const txResult = await db.collection('transactions').insertOne({
+          ownerId,
+          amountPaise,
+          type: 'expense',
+          title: `Lent to ${(await peopleCol.findOne({ _id: new ObjectId(resolvedPersonId), ownerId }))?.name || 'person'}`,
+          category: 'Other',
+          necessity: 'useful',
+          description: doc.note || '',
+          transactionDate: new Date(`${doc.date}T00:00:00.000Z`),
+          linkedOweId: oweId,
+          isSettled: false,
+          createdAt: now,
+          updatedAt: now,
+        })
+        linkedTransactionId = String(txResult.insertedId)
+      }
+      return res.status(201).json({ ...doc, _id: oweId, linkedTransactionId })
     }
 
     if (req.method === 'PUT') {
@@ -90,6 +109,9 @@ export default async function handler(req, res) {
           { ownerId, personId, settled: false },
           { $set: { settled: true, settledAt: now.toISOString(), updatedAt: now } },
         )
+        const settledOwes = await owesCol.find({ ownerId, personId, settled: true }, { projection: { _id: 1 } }).toArray()
+        const oweIds = settledOwes.map((entry) => String(entry._id))
+        if (oweIds.length) await db.collection('transactions').updateMany({ ownerId, linkedOweId: { $in: oweIds } }, { $set: { isSettled: true, updatedAt: now } })
         return res.status(200).json({ settledCount: result.modifiedCount })
       }
 
@@ -104,6 +126,7 @@ export default async function handler(req, res) {
       if (typeof req.body?.settled === 'boolean') {
         update.settled = req.body.settled
         update.settledAt = req.body.settled ? now.toISOString() : null
+        await db.collection('transactions').updateMany({ linkedOweId: id, ownerId }, { $set: { isSettled: req.body.settled, updatedAt: now } })
       }
       if (req.body?.direction || req.body?.amount != null || req.body?.amountPaise != null || req.body?.personId || req.body?.personName) {
         const candidate = {
@@ -134,6 +157,21 @@ export default async function handler(req, res) {
         { $set: update },
         { returnDocument: 'after' },
       )
+      if (existing.direction === 'they_owe' && update.direction === 'i_owe') {
+        await db.collection('transactions').deleteMany({ linkedOweId: id, ownerId })
+      }
+      if (existing.direction === 'they_owe' && update.amountPaise) {
+        await db.collection('transactions').updateMany({ linkedOweId: id, ownerId }, { $set: { amountPaise: update.amountPaise, updatedAt: now } })
+      }
+      if (updated.direction === 'they_owe') {
+        const person = await peopleCol.findOne({ _id: new ObjectId(updated.personId), ownerId })
+        const linked = await db.collection('transactions').findOne({ linkedOweId: id, ownerId })
+        if (!linked) {
+          await db.collection('transactions').insertOne({ ownerId, amountPaise: updated.amountPaise, type: 'expense', title: `Lent to ${person?.name || 'person'}`, category: 'Other', necessity: 'useful', description: updated.note || '', transactionDate: new Date(`${updated.date}T00:00:00.000Z`), linkedOweId: id, isSettled: Boolean(updated.settled), createdAt: now, updatedAt: now })
+        } else if (update.personId || update.note != null || update.date) {
+          await db.collection('transactions').updateOne({ _id: linked._id, ownerId }, { $set: { title: `Lent to ${person?.name || 'person'}`, description: updated.note || '', transactionDate: new Date(`${updated.date}T00:00:00.000Z`), updatedAt: now } })
+        }
+      }
       return res.status(200).json({ ...updated, _id: String(updated._id) })
     }
 
@@ -142,6 +180,7 @@ export default async function handler(req, res) {
       if (!id || !ObjectId.isValid(id)) return res.status(400).json({ error: 'Invalid owe id.' })
       const result = await owesCol.deleteOne({ _id: new ObjectId(id), ownerId })
       if (!result.deletedCount) return res.status(404).json({ error: 'Entry not found.' })
+      await db.collection('transactions').deleteMany({ linkedOweId: id, ownerId })
       return res.status(200).json({ deleted: true })
     }
 
