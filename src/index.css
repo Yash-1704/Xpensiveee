@@ -3083,3 +3083,8 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 .transaction-month-heading strong { margin-right: 0; font-variant-numeric: tabular-nums; }
 @media (max-width: 560px) { .transaction-month-heading { margin-right: 12px; margin-left: 12px; } }
 @media (max-width: 380px) { .transaction-month-heading { margin-right: 8px; margin-left: 8px; } }
+
+/* Keep the Daily expenditure range controls in one compact row. */
+.daily-spend-panel .panel-head { display: flex; flex-flow: row nowrap; align-items: center; justify-content: space-between; gap: 8px; }
+.daily-spend-panel .panel-head > .chart-range-switch { display: flex; flex-flow: row nowrap; flex: 0 0 auto; align-items: center; gap: 4px; width: max-content; }
+.daily-spend-panel .chart-range-switch button { flex: 0 0 auto; padding: 0 10px; white-space: nowrap; }
