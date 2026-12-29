@@ -3120,6 +3120,22 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
   .transaction-form .necessity-choice { width: 36px; height: 36px; min-height: 36px; flex-basis: 36px; }
 }
 
+.necessity-dot { display: inline-block; width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; }
+.necessity-dot.necessity-essential { background: #34d399; }
+.necessity-dot.necessity-useful { background: #fbbf24; }
+.necessity-dot.necessity-avoidable { background: #fb7185; }
+.necessity-breakdown { display: grid; gap: 10px; margin-top: 12px; }
+.necessity-period-row { display: flex; justify-content: flex-end; }
+.necessity-segmented-bar { display: flex; height: 8px; overflow: hidden; gap: 2px; border-radius: 999px; background: var(--panel-2); }
+.necessity-fill { min-width: 0; border-radius: 999px; transition: width 240ms ease; }
+.necessity-fill.necessity-essential { background: #34d399; }
+.necessity-fill.necessity-useful { background: #fbbf24; }
+.necessity-fill.necessity-avoidable { background: #fb7185; }
+.necessity-breakdown-legend { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.necessity-breakdown-legend > div { display: grid; min-width: 0; gap: 3px; }
+.necessity-breakdown-legend span { display: flex; min-width: 0; align-items: center; gap: 5px; overflow: hidden; color: var(--muted); font-size: var(--font-caption); text-transform: capitalize; white-space: nowrap; }
+.necessity-breakdown-legend strong { overflow: hidden; font-size: var(--font-caption); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+
 @media (min-width: 768px) {
   .page-stack { padding-top: 96px; }
   html { scroll-padding-top: 96px; }
