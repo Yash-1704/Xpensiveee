@@ -1,6 +1,6 @@
-import { requireAuth, setCors } from './_lib/auth.js'
-import { indiaNowParts } from './_lib/date.js'
-import { validateExtractedOwes } from './_lib/owes.js'
+import { requireAuth, setCors } from '../lib/auth.js'
+import { indiaNowParts } from '../lib/date.js'
+import { validateExtractedOwes } from '../lib/owes.js'
 
 function formatIndiaDate({ year, month, day }) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`

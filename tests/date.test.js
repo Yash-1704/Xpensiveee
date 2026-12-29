@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { indiaNowParts, indiaStartUtc, nextMonthUtc, previousMonthParts } from '../api/_lib/date.js'
+import { indiaNowParts, indiaStartUtc, nextMonthUtc, previousMonthParts } from '../server/lib/date.js'
 
 test('calculates India date parts across UTC year boundaries', () => {
   assert.deepEqual(indiaNowParts(new Date('2026-12-31T20:00:00.000Z')), { year: 2027, month: 1, day: 1 })

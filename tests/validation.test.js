@@ -4,7 +4,7 @@ import {
   rupeesToPaise,
   validateTransaction,
   escapeRegex,
-} from '../api/_lib/validation.js'
+} from '../server/lib/validation.js'
 
 test('converts rupees to paise exactly', () => {
   assert.equal(rupeesToPaise('120.50'), 12050)

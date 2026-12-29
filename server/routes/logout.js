@@ -1,4 +1,4 @@
-import { clearSessionCookie, setCors } from './_lib/auth.js'
+import { clearSessionCookie, setCors } from '../lib/auth.js'
 
 export default function handler(req, res) {
   if (setCors(req, res)) return

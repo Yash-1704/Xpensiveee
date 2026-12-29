@@ -1,5 +1,17 @@
 {
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/$1" }
+    { "source": "/api/analytics", "destination": "/api?route=analytics" },
+    { "source": "/api/auth", "destination": "/api?route=auth" },
+    { "source": "/api/dashboard", "destination": "/api?route=dashboard" },
+    { "source": "/api/export", "destination": "/api?route=export" },
+    { "source": "/api/extract-owes", "destination": "/api?route=extract-owes" },
+    { "source": "/api/extract", "destination": "/api?route=extract" },
+    { "source": "/api/logout", "destination": "/api?route=logout" },
+    { "source": "/api/owes", "destination": "/api?route=owes" },
+    { "source": "/api/people", "destination": "/api?route=people" },
+    { "source": "/api/profile", "destination": "/api?route=profile" },
+    { "source": "/api/scan-screenshot", "destination": "/api?route=scan-screenshot" },
+    { "source": "/api/transactions", "destination": "/api?route=transactions" },
+    { "source": "/api/transcribe", "destination": "/api?route=transcribe" }
   ]
 }

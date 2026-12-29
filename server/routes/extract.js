@@ -1,5 +1,5 @@
-import { requireAuth, setCors } from './_lib/auth.js'
-import { indiaNowParts } from './_lib/date.js'
+import { requireAuth, setCors } from '../lib/auth.js'
+import { indiaNowParts } from '../lib/date.js'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
 

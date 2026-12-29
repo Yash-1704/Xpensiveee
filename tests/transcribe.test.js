@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import handler, { evaluateTranscriptConfidence, normalizeAudioMimeType } from '../api/transcribe.js'
+import handler, { evaluateTranscriptConfidence, normalizeAudioMimeType } from '../server/routes/transcribe.js'
 
 async function callTranscribe({ audio = Buffer.alloc(1024, 1).toString('base64'), mimeType = 'audio/webm;codecs=opus', apiKey = 'test-groq-key', fetchImpl }) {
   const oldEnv = {

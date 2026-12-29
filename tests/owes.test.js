@@ -7,7 +7,7 @@ import {
   normalizePersonName,
   validateExtractedOwes,
   validateOwePayload,
-} from '../api/_lib/owes.js'
+} from '../server/lib/owes.js'
 
 test('normalizes person names case-insensitively without duplicates', () => {
   assert.equal(normalizePersonName('  Shreyas  '), 'shreyas')

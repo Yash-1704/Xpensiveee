@@ -1,5 +1,5 @@
-import { getDb } from './_lib/mongo.js'
-import { requireAuth, setCors } from './_lib/auth.js'
+import { getDb } from '../lib/mongo.js'
+import { requireAuth, setCors } from '../lib/auth.js'
 
 export default async function handler(req, res) {
   if (setCors(req, res)) return

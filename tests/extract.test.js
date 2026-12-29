@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import handler, { validateExtraction, validateExtractionResult, resolveReliableDate } from '../api/extract.js'
+import handler, { validateExtraction, validateExtractionResult, resolveReliableDate } from '../server/routes/extract.js'
 
 async function callHandler({ text = 'Yesterday I spent 250 rupees on dinner at Domino’s using UPI.', provider = 'groq', apiKey = 'test-provider-key', fetchImpl }) {
   const oldEnv = {

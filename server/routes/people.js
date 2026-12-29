@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb'
-import { getDb } from './_lib/mongo.js'
-import { requireAuth, setCors } from './_lib/auth.js'
-import { formatPersonDisplayName, normalizePersonName } from './_lib/owes.js'
+import { getDb } from '../lib/mongo.js'
+import { requireAuth, setCors } from '../lib/auth.js'
+import { formatPersonDisplayName, normalizePersonName } from '../lib/owes.js'
 
 export default async function handler(req, res) {
   if (setCors(req, res)) return

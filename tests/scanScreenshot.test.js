@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import handler, { normalizeScreenshotImages } from '../api/scan-screenshot.js'
+import handler, { normalizeScreenshotImages } from '../server/routes/scan-screenshot.js'
 
 async function callScan({ images, provider = 'groq', groqKey = 'test-groq-key', geminiKey = '', fetchImpl }) {
   const oldEnv = {

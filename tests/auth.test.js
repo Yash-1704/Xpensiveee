@@ -7,7 +7,7 @@ import {
   hashPassword,
   requireAuth,
   verifyPassword,
-} from '../api/_lib/auth.js'
+} from '../server/lib/auth.js'
 
 test('password comparison and missing password behavior', () => {
   process.env.APP_ACCESS_PASSWORD = 'private-test-password'

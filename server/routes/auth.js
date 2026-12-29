@@ -1,6 +1,6 @@
 import { ObjectId } from 'mongodb'
-import { getDb } from './_lib/mongo.js'
-import { checkPassword, clearSessionCookie, createSessionCookie, hashPassword, requireAuth, setCors, verifyPassword } from './_lib/auth.js'
+import { getDb } from '../lib/mongo.js'
+import { checkPassword, clearSessionCookie, createSessionCookie, hashPassword, requireAuth, setCors, verifyPassword } from '../lib/auth.js'
 
 const PERSONAL_USERNAME = 'personal'
 const isProduction = () => process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'

@@ -1,4 +1,4 @@
-import { requireAuth, setCors } from './_lib/auth.js'
+import { requireAuth, setCors } from '../lib/auth.js'
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024
 const ALLOWED_MIME_EXTENSIONS = {

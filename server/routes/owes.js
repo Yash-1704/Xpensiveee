@@ -1,13 +1,13 @@
 import { ObjectId } from 'mongodb'
-import { getDb } from './_lib/mongo.js'
-import { requireAuth, setCors } from './_lib/auth.js'
-import { indiaNowParts } from './_lib/date.js'
+import { getDb } from '../lib/mongo.js'
+import { requireAuth, setCors } from '../lib/auth.js'
+import { indiaNowParts } from '../lib/date.js'
 import {
   computeOwesSummary,
   formatPersonDisplayName,
   normalizePersonName,
   validateOwePayload,
-} from './_lib/owes.js'
+} from '../lib/owes.js'
 
 function todayIndiaIso() {
   const { year, month, day } = indiaNowParts(new Date())
