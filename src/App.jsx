@@ -873,7 +873,7 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
                   <button type="button" className="bundle-header" aria-expanded={expanded} onClick={() => setExpandedGroups((current) => { const next = new Set(current); if (next.has(item.groupId)) next.delete(item.groupId); else next.add(item.groupId); return next })}>
                     <span className="bundle-icon"><Layers3 size={17} /></span><span className="bundle-main"><strong>{item.groupTitle}</strong><small>{children.length} items{settledCount ? ` · ${settledCount} settled` : ''} · {formatHumanDate(item.transactionDate)}</small></span><strong className={`bundle-total transaction-amount ${totalPaise >= 0 ? 'income' : 'expense'}`}>{totalPaise > 0 ? '+' : totalPaise < 0 ? '-' : ''}{formatMoney(Math.abs(totalPaise), currency)}</strong><ChevronRight className="bundle-chevron" size={15} />
                   </button>
-                  <div className="bundle-body" aria-hidden={!expanded}><div className="bundle-children">{children.map((child, childIndex) => <TransactionRow key={child._id} item={child} currency={currency} onEdit={onEdit} onDelete={onDelete} isNew={newIds.has(child._id)} index={groupIndex * 20 + index + childIndex} selected={selectedIds.has(child._id)} selectionMode={selectionMode} onToggleSelect={toggle} onStartSelect={selectOnly} />)}</div><button type="button" className="bundle-ungroup" onClick={() => ungroup(children)}>Ungroup</button></div>
+                  <div className="bundle-body" aria-hidden={!expanded}><div className="bundle-content"><div className="bundle-children">{children.map((child, childIndex) => <TransactionRow key={child._id} item={child} currency={currency} onEdit={onEdit} onDelete={onDelete} isNew={newIds.has(child._id)} index={groupIndex * 20 + index + childIndex} selected={selectedIds.has(child._id)} selectionMode={selectionMode} onToggleSelect={toggle} onStartSelect={selectOnly} />)}</div><button type="button" className="bundle-ungroup" tabIndex={expanded ? 0 : -1} onClick={() => ungroup(children)}>Ungroup</button></div></div>
                 </div>)
               })
               return rendered
@@ -1159,6 +1159,9 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
   const extractionGate = useMemo(() => createExtractionGate(), [])
   const saveGate = useMemo(() => createExtractionGate(), [])
   const [drafts, setDrafts] = useState([])
+  const [groupAll, setGroupAll] = useState(false)
+  const [groupTitle, setGroupTitle] = useState('')
+  const [groupId, setGroupId] = useState('')
   const [batchSaving, setBatchSaving] = useState(false)
   const activePointer = useRef(null)
   const closeTimerRef = useRef(null)
@@ -1310,6 +1313,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
       }))
       setSourceTranscript(description)
       if (options.forceReview || extracted.length > 1) {
+        setGroupAll(false); setGroupTitle(''); setGroupId('')
         setReviewSource(options.reviewSource || 'voice')
         setDrafts(extracted.map((entry) => createReviewDraft(entry, { lowConfidence: options.lowConfidence, selected: true })))
         setMode('review')
@@ -1400,10 +1404,16 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
     setBatchSaving(true)
     setError('')
     try {
+      const selectedBatchCount = drafts.filter((draft) => draft.selected !== false).length
+      const shouldGroup = groupAll && selectedBatchCount >= 2
+      const suggestedTitle = drafts.find((draft) => draft.selected !== false)?.title?.trim() || 'Grouped transactions'
+      const resolvedGroupId = shouldGroup ? (groupId || (globalThis.crypto?.randomUUID?.() || `group-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)) : ''
+      if (shouldGroup && !groupId) setGroupId(resolvedGroupId)
+      const resolvedGroupTitle = groupTitle.trim() || suggestedTitle
       const result = await saveReviewBatch(drafts, async (transaction) => {
         const response = await api('/api/transactions', {
           method: 'POST',
-          body: JSON.stringify(transaction),
+          body: JSON.stringify(shouldGroup ? { ...transaction, groupId: resolvedGroupId, groupTitle: resolvedGroupTitle } : transaction),
         })
         await response.json()
       }, setDrafts)
@@ -1448,6 +1458,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
         ...options,
         signal: AbortSignal.timeout(28000),
       }))
+      setGroupAll(false); setGroupTitle(''); setGroupId('')
       setReviewSource('scan')
       setDrafts(extracted.map((entry) => createReviewDraft(entry, { selected: true })))
       setMode('review')
@@ -1639,6 +1650,10 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
             </header>
             {confidenceWarning && <div className="confidence-banner" role="alert">{confidenceWarning}</div>}
             {sourceTranscript && <details className="source-transcript" open><summary>Transcript</summary><p>{sourceTranscript}</p></details>}
+            {drafts.filter((draft) => draft.selected !== false).length >= 2 && <div className={`group-all-control${groupAll ? ' is-enabled' : ''}`}>
+              <label className="group-all-toggle"><input type="checkbox" checked={groupAll} disabled={batchSaving} onChange={(event) => { const enabled = event.target.checked; setGroupAll(enabled); if (enabled) setGroupId((current) => current || (globalThis.crypto?.randomUUID?.() || `group-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)); else setGroupId('') }} /><Layers3 size={15} /><span>Group all</span></label>
+              <div className={`group-name-reveal${groupAll ? ' is-open' : ''}`} aria-hidden={!groupAll}><input value={groupTitle} onChange={(event) => setGroupTitle(event.target.value)} placeholder={drafts.find((draft) => draft.selected !== false)?.title || 'Grouped transactions'} aria-label="Group name" disabled={!groupAll || batchSaving} tabIndex={groupAll ? 0 : -1} /></div>
+            </div>}
             <div className="voice-review-list">
               {drafts.map((draft, index) => {
                 const isSelected = draft.selected !== false
@@ -1792,11 +1807,11 @@ function TopNavPill({ view, onNavigate, userName }) {
             </button>
           ))}
         </nav>
-        <div className="top-nav-actions">
+        {view === 'dashboard' && <div className="top-nav-actions">
           <button type="button" className="top-nav-account" onClick={() => onNavigate('settings')} aria-label={`Account settings${userName ? ` for ${userName}` : ''}`} title={userName || 'Account settings'}>
             {userName ? <span>{userName.trim().charAt(0).toUpperCase()}</span> : <UserRound size={19} />}
           </button>
-        </div>
+        </div>}
       </header>
     </div>
   )
@@ -2041,9 +2056,9 @@ export default function App() {
         <span className="glow-orb orb-indigo" />
       </div>
       <TopNavPill view={view} onNavigate={navigate} userName={userName} />
-      <button type="button" className="mobile-account-button" onClick={() => navigate('settings')} aria-label={`Account settings${userName ? ` for ${userName}` : ''}`}>
+      {view === 'dashboard' && <button type="button" className="mobile-account-button" onClick={() => navigate('settings')} aria-label={`Account settings${userName ? ` for ${userName}` : ''}`}>
         {userName ? userName.trim().charAt(0).toUpperCase() : <UserRound size={19} />}
-      </button>
+      </button>}
       <main className={`main-content${fabHovered ? ' has-fab-depth' : ''}`}>
         <div key={view} className="page-transition">
           {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} />}

@@ -1,6 +1,6 @@
 import { getDb } from '../lib/mongo.js'
 import { requireAuth, setCors } from '../lib/auth.js'
-import { indiaNowParts, indiaStartUtc } from '../lib/date.js'
+import { indiaNowParts, indiaStartUtc, nextMonthUtc } from '../lib/date.js'
 
 export default async function handler(req, res) {
   if (setCors(req, res)) return
@@ -82,12 +82,12 @@ export default async function handler(req, res) {
       largestExpense,
       necessity: Object.entries(byNecessity).map(([necessity, amountPaise]) => ({ necessity, amountPaise })),
       necessityAll: Object.entries(byNecessityAll).map(([necessity, amountPaise]) => ({ necessity, amountPaise })),
-      yearTotalPaise: yearExpense[0]?.amountPaise || 0,
-      yearElapsedDays: Math.round((indiaStartUtc(india.year, india.month, india.day + 1) - yearStart) / 86_400_000),
-      yearElapsedMonths: india.month,
+      yearTotalPaise: Number.isFinite(Number(yearExpense[0]?.amountPaise)) ? Number(yearExpense[0].amountPaise) : 0,
+      yearElapsedDays: Math.max(0, Math.round((indiaStartUtc(india.year, india.month, india.day + 1) - yearStart) / 86_400_000)),
+      yearElapsedMonths: Math.max(0, Number(india.month) || 0),
     })
   } catch (error) {
-    console.error(error)
+    console.error('[analytics]', error)
     return res.status(500).json({ error: 'Failed to calculate analytics' })
   }
 }

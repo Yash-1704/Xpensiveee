@@ -96,7 +96,23 @@ export default async function handler(req, res) {
         updatedAt: now,
       }
       if (req.method === 'POST') {
-        const document = { ...update, ownerId: req.userId, createdAt: now }
+        const groupId = String(req.body.groupId || '').trim()
+        const groupTitle = String(req.body.groupTitle || '').trim()
+        if (Boolean(groupId) !== Boolean(groupTitle) || groupId.length > 100 || groupTitle.length > 80) {
+          return res.status(400).json({ error: 'Invalid transaction group.' })
+        }
+        const linkedOweId = req.body.linkedOweId == null ? '' : String(req.body.linkedOweId)
+        if (linkedOweId && !ObjectId.isValid(linkedOweId)) return res.status(400).json({ error: 'Invalid linked IOU.' })
+        if (linkedOweId && !(await db.collection('owes').findOne({ _id: new ObjectId(linkedOweId), ownerId: req.userId }))) {
+          return res.status(404).json({ error: 'Linked IOU not found.' })
+        }
+        const document = {
+          ...update,
+          ownerId: req.userId,
+          createdAt: now,
+          ...(groupId ? { groupId, groupTitle } : {}),
+          ...(linkedOweId ? { linkedOweId, isSettled: Boolean(req.body.isSettled) } : {}),
+        }
         const result = await collection.insertOne(document)
         return res.status(201).json({ ...document, _id: result.insertedId })
       }

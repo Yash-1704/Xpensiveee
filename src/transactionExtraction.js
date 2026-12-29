@@ -160,6 +160,8 @@ export async function saveReviewBatch(drafts, saveOne, onProgress = () => {}) {
         necessity: draft.necessity || 'useful',
         description: draft.description.trim(),
         transactionDate: draft.transactionDate,
+        ...(draft.linkedOweId ? { linkedOweId: draft.linkedOweId } : {}),
+        ...(typeof draft.isSettled === 'boolean' ? { isSettled: draft.isSettled } : {}),
       })
       next[index] = { ...draft, saved: true, saveError: '' }
       savedThisAttempt += 1
