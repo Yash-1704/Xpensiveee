@@ -930,12 +930,12 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
       {error && <div className="error-banner" role="alert">Could not refresh analytics. Showing the last saved view.</div>}
       <div className="analytics-grid">
         <section className="analytics-panel analytics-highlights editorial-card reveal" style={{ '--stagger': '50ms' }}>
-          <div className="panel-head"><div><span>Spending pace</span><small>Year and month averages</small></div></div>
+          <div className="panel-head"><div><span>Spending pace</span></div></div>
           <div className="spending-stats-grid">
-            <div className="spending-stat"><span>Avg monthly spend (this year)</span><strong>{formatMoney(data.yearElapsedMonths ? yearTotalPaise / data.yearElapsedMonths : 0, currency)}</strong><small>{data.yearElapsedMonths || 0} elapsed months</small></div>
-            <div className="spending-stat"><span>Avg daily spend (this year)</span><strong>{formatMoney(data.yearElapsedDays ? yearTotalPaise / data.yearElapsedDays : 0, currency)}</strong><small>{data.yearElapsedDays || 0} elapsed days</small></div>
-            <div className="spending-stat"><span>Avg daily spend (this month)</span><strong>{formatMoney(todayDay ? thisMonthSpend * 100 / todayDay : 0, currency)}</strong><small>{todayDay} elapsed days</small></div>
-            <div className="spending-stat"><span>Avg daily spend (last month)</span><strong>{formatMoney(previousMonthDays ? prevMonthSpend * 100 / previousMonthDays : 0, currency)}</strong><small>{formatMonthKey(prevMonth)} · {previousMonthDays} days</small></div>
+            <div className="spending-stat"><span>Monthly avg</span><strong>{formatMoney(data.yearElapsedMonths ? yearTotalPaise / data.yearElapsedMonths : 0, currency)}</strong></div>
+            <div className="spending-stat"><span>Daily avg (year)</span><strong>{formatMoney(data.yearElapsedDays ? yearTotalPaise / data.yearElapsedDays : 0, currency)}</strong></div>
+            <div className="spending-stat"><span>Daily avg (month)</span><strong>{formatMoney(todayDay ? thisMonthSpend * 100 / todayDay : 0, currency)}</strong></div>
+            <div className="spending-stat"><span>Daily avg (last mo)</span><strong>{formatMoney(previousMonthDays ? prevMonthSpend * 100 / previousMonthDays : 0, currency)}</strong></div>
           </div>
           <div className="necessity-breakdown">
             <div className="necessity-head"><strong>Essential / Useful / Avoidable</strong><select className="analytics-month-select" aria-label="Necessity spending period" value={necessityPeriod} onChange={(event) => setNecessityPeriod(event.target.value)}><option value="month">This month</option><option value="all">All time</option></select></div>
@@ -946,7 +946,7 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
           </div>
         </section>
         <section className="analytics-panel daily-spend-panel editorial-card reveal" style={{ '--stagger': '105ms' }}>
-          <div className="panel-head"><div><span>Daily expenditure</span><small>{dailyRange === 'All' ? 'All recorded activity' : `Last ${dailyRange === '30D' ? '30' : '90'} days`}</small></div><div className="chart-range-switch" role="group" aria-label="Daily expenditure date range">{['30D', '90D', 'All'].map((range) => <button type="button" key={range} className={dailyRange === range ? 'active' : ''} aria-pressed={dailyRange === range} onClick={() => setDailyRange(range)}>{range}</button>)}</div></div>
+          <div className="panel-head"><div><span>Daily expenditure</span></div><div className="chart-range-switch" role="group" aria-label="Daily expenditure date range">{['30D', '90D', 'All'].map((range) => <button type="button" key={range} className={dailyRange === range ? 'active' : ''} aria-pressed={dailyRange === range} onClick={() => setDailyRange(range)}>{range}</button>)}</div></div>
           {daily.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
             <AreaChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -25 }}>
               <defs><linearGradient id="analytics-expense-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#fb7185" stopOpacity={0.22} /><stop offset="100%" stopColor="#fb7185" stopOpacity={0} /></linearGradient></defs>
@@ -1524,6 +1524,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
             )}
           </div>
         </header>
+        <div className="modal-content-scroll">
         {error && <div className="error-text" role="alert" aria-live="polite">{error}</div>}
         {mode === 'scan' && (
           <div className="scan-entry">
@@ -1737,6 +1738,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
             </button>
           </div>
         )}
+        </div>
       </div>
     </div>
   )
