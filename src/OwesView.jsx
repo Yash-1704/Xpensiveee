@@ -418,7 +418,7 @@ function OweModal({
                 <span>Note</span>
                 <div className="input-with-mic">
                   <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Snacks, dinner…" />
-                  <InlineMicButton label="Dictate note" onTranscribed={(snippet) => setNote((prev) => (prev ? `${prev} ${snippet}` : snippet))} />
+                  <InlineMicButton label="Dictate note" onStart={() => setNote('')} onTranscribed={setNote} />
                 </div>
               </label>
               <label>

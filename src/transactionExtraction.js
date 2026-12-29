@@ -7,6 +7,11 @@ function isDate(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
+function localTodayIso() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
 export function extractionRequest(text) {
   const description = String(text || '').trim()
   if (!description) throw new Error('Describe the transaction first')
@@ -119,7 +124,7 @@ export function createReviewDraft(extracted = {}, options = {}) {
     category: categories.includes(extracted.category) ? extracted.category : 'Other',
     necessity: ['essential', 'useful', 'avoidable'].includes(extracted.necessity) ? extracted.necessity : 'useful',
     description: typeof extracted.description === 'string' ? extracted.description : '',
-    transactionDate: isDate(extracted.transactionDate) ? extracted.transactionDate : '',
+    transactionDate: isDate(extracted.transactionDate) ? extracted.transactionDate : localTodayIso(),
     needsReview: Boolean(extracted.needsReview) || baseReasons.length > 0,
     reviewReasons: baseReasons,
     selected: options.selected !== false,
@@ -143,8 +148,12 @@ export async function saveReviewBatch(drafts, saveOne, onProgress = () => {}) {
   const next = [...drafts]
   let savedThisAttempt = 0
   for (let index = 0; index < next.length; index += 1) {
-    const draft = next[index]
+    let draft = next[index]
     if (draft.saved || draft.selected === false) continue
+    if (!isDate(draft.transactionDate)) {
+      draft = { ...draft, transactionDate: localTodayIso() }
+      next[index] = draft
+    }
     const validationError = validateReviewDraft(draft)
     if (validationError) {
       next[index] = { ...draft, saveError: validationError }

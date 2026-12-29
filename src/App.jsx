@@ -57,6 +57,12 @@ function toDateIso(value) {
   return date.toISOString().slice(0, 10)
 }
 
+function isValidDateIso(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
 function isTodayDate(value) {
   return toDateIso(value) === todayIso()
 }
@@ -100,9 +106,11 @@ function NecessitySelector({ value = 'useful', onChange, disabled = false }) {
   </div>
 }
 
-function InlineMicButton({ onTranscribed, disabled = false, label = 'Dictate into field' }) {
+function InlineMicButton({ onTranscribed, onStart, disabled = false, label = 'Dictate into field' }) {
   const [recording, setRecording] = useState(false)
   const [busy, setBusy] = useState(false)
+  const buttonRef = useRef(null)
+  const recognitionRef = useRef(null)
   const [controller] = useState(() => createHoldToTalkController({
     minDurationMs: 200,
     onRecording: (active) => { if (!active) setRecording(false) },
@@ -127,26 +135,77 @@ function InlineMicButton({ onTranscribed, disabled = false, label = 'Dictate int
 
   useEffect(() => {
     controller.activate()
-    return () => controller.cancel()
+    return () => {
+      recognitionRef.current?.abort?.()
+      recognitionRef.current = null
+      controller.cancel()
+    }
   }, [controller])
 
-  if (!isAudioCaptureSupported()) return null
+  useEffect(() => {
+    if (!recording) return undefined
+    const stopOutside = (event) => {
+      if (buttonRef.current?.contains(event.target)) return
+      if (recognitionRef.current) {
+        const recognition = recognitionRef.current
+        recognitionRef.current = null
+        recognition.stop()
+        setRecording(false)
+      } else {
+        controller.release()
+        setRecording(false)
+      }
+    }
+    document.addEventListener('pointerdown', stopOutside, true)
+    return () => document.removeEventListener('pointerdown', stopOutside, true)
+  }, [recording, controller])
+
+  const speechSupported = typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition)
+  if (!speechSupported && !isAudioCaptureSupported()) return null
 
   function toggle() {
     if (disabled || busy) return
     if (recording) {
-      controller.release()
+      if (recognitionRef.current) {
+        const recognition = recognitionRef.current
+        recognitionRef.current = null
+        recognition.stop()
+      } else controller.release()
       setRecording(false)
     } else {
+      onStart?.()
       setRecording(true)
-      const started = controller.press()
-      if (!started) setRecording(false)
+      const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition
+      if (SpeechRecognitionImpl) {
+        const recognition = new SpeechRecognitionImpl()
+        recognition.continuous = true
+        recognition.interimResults = true
+        recognition.lang = 'en-IN'
+        recognition.onresult = (event) => {
+          const transcript = Array.from(event.results).map((result) => result[0]?.transcript || '').join(' ').trim()
+          if (transcript) onTranscribed?.(transcript)
+        }
+        recognition.onerror = () => {
+          if (recognitionRef.current === recognition) recognitionRef.current = null
+          setRecording(false)
+        }
+        recognition.onend = () => {
+          if (recognitionRef.current === recognition) recognitionRef.current = null
+          setRecording(false)
+        }
+        recognitionRef.current = recognition
+        try { recognition.start() } catch {
+          recognitionRef.current = null
+          setRecording(false)
+        }
+      } else if (!controller.press()) setRecording(false)
     }
   }
 
   return (
     <button
       type="button"
+      ref={buttonRef}
       className={`inline-mic-btn${recording ? ' is-recording' : ''}${busy ? ' is-busy' : ''}`}
       onClick={toggle}
       disabled={disabled || busy}
@@ -1242,7 +1301,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
     category: item.category,
     necessity: item.necessity || 'useful',
     description: item.description || '',
-    transactionDate: new Date(item.transactionDate).toISOString().slice(0, 10),
+    transactionDate: isValidDateIso(item.transactionDate) ? toDateIso(item.transactionDate) : todayIso(),
   } : {
     amount: '',
     type: 'expense',
@@ -1349,7 +1408,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
           return {
             ...applied,
             type: transaction.type || '',
-            transactionDate: transaction.transactionDate || todayIso(),
+            transactionDate: isValidDateIso(transaction.transactionDate) ? transaction.transactionDate : todayIso(),
           }
         })
         setMode('manual')
@@ -1512,7 +1571,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
       const amountPaise = Math.round(Number(preview.amount) * 100)
       const response = await api(`/api/transactions${item ? `?id=${item._id}` : ''}`, {
         method: item ? 'PUT' : 'POST',
-        body: JSON.stringify({ ...preview, amountPaise }),
+        body: JSON.stringify({ ...preview, transactionDate: isValidDateIso(preview.transactionDate) ? preview.transactionDate : todayIso(), amountPaise }),
       })
       await response.json()
       onSaved({ count: item ? 0 : 1, updated: Boolean(item), close: true })
@@ -1676,7 +1735,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
             {sourceTranscript && <details className="source-transcript" open><summary>Transcript</summary><p>{sourceTranscript}</p></details>}
             {drafts.filter((draft) => draft.selected !== false).length >= 2 && <div className={`group-all-control${groupAll ? ' is-enabled' : ''}`}>
               <label className="group-all-toggle"><input type="checkbox" checked={groupAll} disabled={batchSaving} onChange={(event) => { const enabled = event.target.checked; setGroupAll(enabled); if (enabled) setGroupId((current) => current || (globalThis.crypto?.randomUUID?.() || `group-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`)); else setGroupId('') }} /><Layers3 size={15} /><span>Group all</span></label>
-              <div className={`group-name-reveal${groupAll ? ' is-open' : ''}`} aria-hidden={!groupAll}><input value={groupTitle} onChange={(event) => setGroupTitle(event.target.value)} placeholder={drafts.find((draft) => draft.selected !== false)?.title || 'Grouped transactions'} aria-label="Group name" disabled={!groupAll || batchSaving} tabIndex={groupAll ? 0 : -1} /></div>
+              <div className={`group-name-reveal${groupAll ? ' is-open' : ''}`} aria-hidden={!groupAll}><div className="input-with-mic group-title-input"><input value={groupTitle} onChange={(event) => setGroupTitle(event.target.value)} placeholder={drafts.find((draft) => draft.selected !== false)?.title || 'Grouped transactions'} aria-label="Group name" disabled={!groupAll || batchSaving} tabIndex={groupAll ? 0 : -1} /><InlineMicButton label="Dictate group title" onStart={() => setGroupTitle('')} onTranscribed={setGroupTitle} disabled={!groupAll || batchSaving} /></div></div>
             </div>}
             <div className="voice-review-list">
               {drafts.map((draft, index) => {
@@ -1707,7 +1766,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
                       <span>Description</span>
                       <div className="input-with-mic">
                         <input value={draft.title} onChange={(event) => updateDraft(draft.id, 'title', event.target.value)} placeholder="Transaction title" disabled={draft.saved || batchSaving || !isSelected} />
-                        {!draft.saved && isSelected && <InlineMicButton label="Dictate description" onTranscribed={(snippet) => updateDraft(draft.id, 'title', snippet)} disabled={batchSaving} />}
+                        {!draft.saved && isSelected && <InlineMicButton label="Dictate description" onStart={() => updateDraft(draft.id, 'title', '')} onTranscribed={(snippet) => updateDraft(draft.id, 'title', snippet)} disabled={batchSaving} />}
                       </div>
                     </label>
                     <label className={isSelected && (!draft.amount || draft.reviewReasons?.includes('amount') || draft.reviewReasons?.includes('transcript')) ? 'field-uncertain' : ''}><span>Amount (₹)</span><input inputMode="decimal" value={draft.amount} onChange={(event) => updateDraft(draft.id, 'amount', event.target.value)} placeholder="0.00" disabled={draft.saved || batchSaving || !isSelected} /></label>
@@ -1719,7 +1778,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
                       <span>Notes / payment method</span>
                       <div className="input-with-mic">
                         <input value={draft.description} onChange={(event) => updateDraft(draft.id, 'description', event.target.value)} placeholder="Optional" disabled={draft.saved || batchSaving || !isSelected} />
-                        {!draft.saved && isSelected && <InlineMicButton label="Dictate note" onTranscribed={(snippet) => updateDraft(draft.id, 'description', draft.description ? `${draft.description} ${snippet}` : snippet)} disabled={batchSaving} />}
+                        {!draft.saved && isSelected && <InlineMicButton label="Dictate note" onStart={() => updateDraft(draft.id, 'description', '')} onTranscribed={(snippet) => updateDraft(draft.id, 'description', snippet)} disabled={batchSaving} />}
                       </div>
                     </label>
                   </div>
@@ -1743,7 +1802,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
                 <span>Description</span>
                 <div className="input-with-mic">
                   <input value={preview.title} onChange={(event) => update('title', event.target.value)} placeholder="Lunch, salary..." />
-                  <InlineMicButton label="Dictate description" onTranscribed={(snippet) => update('title', snippet)} />
+                  <InlineMicButton label="Dictate description" onStart={() => update('title', '')} onTranscribed={(snippet) => update('title', snippet)} />
                 </div>
               </label>
               <label><span>Category</span><select value={preview.category} onChange={(event) => update('category', event.target.value)}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
@@ -1753,7 +1812,7 @@ function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
                 <span>Notes</span>
                 <div className="input-with-mic">
                   <input value={preview.description} onChange={(event) => update('description', event.target.value)} placeholder="Optional note" />
-                  <InlineMicButton label="Dictate note" onTranscribed={(snippet) => update('description', preview.description ? `${preview.description} ${snippet}` : snippet)} />
+                  <InlineMicButton label="Dictate note" onStart={() => update('description', '')} onTranscribed={(snippet) => update('description', snippet)} />
                 </div>
               </label>
             </div>

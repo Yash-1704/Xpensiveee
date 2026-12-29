@@ -90,12 +90,25 @@ test('accepts an array response for multiple transactions', async () => {
 })
 
 test('creates editable drafts and validates required fields before batch save', () => {
+  const now = new Date()
+  const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
   const incomplete = createReviewDraft({ amount: 500, title: 'Momos', type: null, transactionDate: null })
   assert.equal(incomplete.type, '')
-  assert.equal(incomplete.transactionDate, '')
+  assert.equal(incomplete.transactionDate, localToday)
+  assert.equal(createReviewDraft({ transactionDate: '2026-02-30' }).transactionDate, localToday)
   assert.match(validateReviewDraft(incomplete), /choose income or expense/i)
   const ready = { ...incomplete, type: 'expense', transactionDate: '2026-12-25' }
   assert.equal(validateReviewDraft(ready), '')
+})
+
+test('batch save replaces a missing or invalid date with today as a safety net', async () => {
+  const now = new Date()
+  const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+  const draft = createReviewDraft({ amount: 50, type: 'expense', title: 'Tea' })
+  draft.transactionDate = 'not-a-date'
+  let payload
+  await saveReviewBatch([draft], async (transaction) => { payload = transaction })
+  assert.equal(payload.transactionDate, localToday)
 })
 
 test('merges restart transcript segments without repeating overlap words', () => {
