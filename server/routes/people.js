@@ -42,10 +42,18 @@ export default async function handler(req, res) {
           peopleCol.findOne({ _id: targetObjId, ownerId }),
         ])
         if (!source || !target) return res.status(404).json({ error: 'Person not found.' })
+        const sourceEntries = await owesCol.find({ personId: sourceId, ownerId }, { projection: { _id: 1, direction: 1 } }).toArray()
         await owesCol.updateMany(
           { personId: sourceId, ownerId },
           { $set: { personId: targetId, updatedAt: new Date() } },
         )
+        const lentOweIds = sourceEntries.filter((entry) => entry.direction === 'they_owe').map((entry) => String(entry._id))
+        if (lentOweIds.length) {
+          await db.collection('transactions').updateMany(
+            { ownerId, linkedOweId: { $in: lentOweIds } },
+            { $set: { title: `Lent to ${target.name}`, updatedAt: new Date() } },
+          )
+        }
         await peopleCol.deleteOne({ _id: sourceObjId, ownerId })
         return res.status(200).json({ mergedInto: target })
       }

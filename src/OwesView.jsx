@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowLeft, Check, CheckCircle2, ChevronRight, Mic, Pencil, Plus,
+  ArrowLeft, Check, CheckCircle2, ChevronRight, GitMerge, Mic, Pencil, Plus,
   Search, Trash2, Users, X,
 } from 'lucide-react'
 import { createHoldToTalkController, isAudioCaptureSupported } from './holdToTalk.js'
@@ -445,6 +445,10 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
   const [modalState, setModalState] = useState(null)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
+  const [mergeOpen, setMergeOpen] = useState(false)
+  const [mergeSourceId, setMergeSourceId] = useState('')
+  const [mergeTargetId, setMergeTargetId] = useState('')
+  const [mergeBusy, setMergeBusy] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -494,6 +498,22 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
       setRenaming(false)
       refresh('Person renamed')
     } catch (err) { onNotify?.({ message: err.message, kind: 'error' }) }
+  }
+
+  async function mergePeople() {
+    const source = people.find((person) => person._id === mergeSourceId)
+    const target = people.find((person) => person._id === mergeTargetId)
+    if (!source || !target || source._id === target._id) return
+    if (!window.confirm(`Merge ${source.name} into ${target.name}? All owe entries will move to ${target.name}.`)) return
+    setMergeBusy(true)
+    try {
+      await api('/api/people', { method: 'PUT', body: JSON.stringify({ action: 'merge', sourceId: source._id, targetId: target._id }) })
+      setMergeOpen(false)
+      setMergeSourceId('')
+      setMergeTargetId('')
+      refresh(`${source.name} merged into ${target.name}`)
+    } catch (err) { onNotify?.({ message: err.message || 'Could not merge people.', kind: 'error' }) }
+    finally { setMergeBusy(false) }
   }
 
   const people = data?.summary?.people || []
@@ -598,6 +618,7 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
       <header className="page-header reveal">
         <div><p>Shared balances</p><h1>Owes</h1></div>
         <div className="owes-header-actions">
+          {people.length >= 2 && <button type="button" className="secondary-button owes-action-btn" onClick={() => setMergeOpen((open) => !open)} aria-expanded={mergeOpen}><GitMerge size={16} /><span>Merge</span></button>}
           <button type="button" className="primary-button owes-action-btn" onClick={() => setModalState({ mode: 'voice' })}>
             <Plus size={16} /><span>Add owe</span>
           </button>
@@ -611,6 +632,14 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
           <div><span>Overall net</span><strong className={netClass(summary.netPaise)}>{netLabel(summary.netPaise, currency)}</strong></div>
         </div>
       </section>
+
+      {mergeOpen && people.length >= 2 && <section className="merge-people-panel glass-surface" aria-label="Merge people">
+        <div><strong>Merge people</strong><span>Move all owe entries from one person into another.</span></div>
+        <label><span>Source</span><select value={mergeSourceId} onChange={(event) => setMergeSourceId(event.target.value)} disabled={mergeBusy}><option value="">Choose person</option>{people.map((person) => <option key={person._id} value={person._id}>{person.name}</option>)}</select></label>
+        <label><span>Target</span><select value={mergeTargetId} onChange={(event) => setMergeTargetId(event.target.value)} disabled={mergeBusy}><option value="">Choose person</option>{people.filter((person) => person._id !== mergeSourceId).map((person) => <option key={person._id} value={person._id}>{person.name}</option>)}</select></label>
+        <button type="button" className="primary-button" disabled={mergeBusy || !mergeSourceId || !mergeTargetId || mergeSourceId === mergeTargetId} onClick={mergePeople}>{mergeBusy ? 'Merging…' : 'Merge into target'}</button>
+        <button type="button" className="modal-subtle-action" disabled={mergeBusy} onClick={() => setMergeOpen(false)}>Cancel</button>
+      </section>}
 
       <section className="recent-section reveal" style={{ '--stagger': '100ms' }}>
         <div className="panel-head"><div><span>People</span><small>{people.length} contact{people.length === 1 ? '' : 's'}</small></div></div>

@@ -492,8 +492,7 @@ function TransactionRow({
           </button>
         </div>
         <div className="transaction-main">
-          <strong>{item.title}</strong>
-          <span>{item.category}{item.linkedOweId && <> · <em className={`lending-inline-status${item.isSettled ? ' is-settled' : ''}`}>{item.isSettled ? 'Settled' : 'Pending'}</em></>}</span>
+          <div className="transaction-title-line"><strong>{item.title}</strong><span className="transaction-category">· {item.category}{item.linkedOweId && <> · <em className={`lending-inline-status${item.isSettled ? ' is-settled' : ''}`}>{item.isSettled ? 'Settled' : 'Pending'}</em></>}</span></div>
           <span className={`transaction-date${isTodayDate(item.transactionDate) ? ' date-today' : ''}`}>{formatHumanDate(item.transactionDate)}</span>
         </div>
         <div className={`transaction-amount ${item.type}`}>
@@ -869,9 +868,14 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, data
                 const activeChildren = children.filter((row) => !row.isSettled)
                 const settledCount = children.length - activeChildren.length
                 const totalPaise = activeChildren.reduce((sum, row) => sum + (row.type === 'income' ? row.amountPaise : -row.amountPaise), 0)
+                const countedChildren = activeChildren.length ? activeChildren : children
+                const necessityCounts = { essential: 0, useful: 0, avoidable: 0 }
+                countedChildren.forEach((child) => { const necessity = necessityCounts[child.necessity] === undefined ? 'useful' : child.necessity; necessityCounts[necessity] += 1 })
+                const necessityPriority = { essential: 0, useful: 1, avoidable: 2 }
+                const groupNecessity = Object.keys(necessityCounts).sort((a, b) => necessityCounts[b] - necessityCounts[a] || necessityPriority[b] - necessityPriority[a])[0]
                 rendered.push(<div className={`transaction-bundle${expanded ? ' is-expanded' : ''}`} key={`bundle-${item.groupId}`}>
-                  <button type="button" className="bundle-header" aria-expanded={expanded} onClick={() => setExpandedGroups((current) => { const next = new Set(current); if (next.has(item.groupId)) next.delete(item.groupId); else next.add(item.groupId); return next })}>
-                    <span className="bundle-icon"><Layers3 size={17} /></span><span className="bundle-main"><strong>{item.groupTitle}</strong><small>{children.length} items{settledCount ? ` · ${settledCount} settled` : ''} · {formatHumanDate(item.transactionDate)}</small></span><strong className={`bundle-total transaction-amount ${totalPaise >= 0 ? 'income' : 'expense'}`}>{totalPaise > 0 ? '+' : totalPaise < 0 ? '-' : ''}{formatMoney(Math.abs(totalPaise), currency)}</strong><ChevronRight className="bundle-chevron" size={15} />
+                  <button type="button" className={`bundle-header necessity-${groupNecessity}`} aria-expanded={expanded} onClick={() => setExpandedGroups((current) => { const next = new Set(current); if (next.has(item.groupId)) next.delete(item.groupId); else next.add(item.groupId); return next })}>
+                    <span className="bundle-icon"><Layers3 size={17} /></span><span className="bundle-main"><span className="bundle-title-line"><strong>{item.groupTitle}</strong><small>· {children.length} items{settledCount ? ` · ${settledCount} settled` : ''}</small></span><span className="transaction-date">{formatHumanDate(item.transactionDate)}</span></span><strong className={`bundle-total transaction-amount ${totalPaise >= 0 ? 'income' : 'expense'}`}>{totalPaise > 0 ? '+' : totalPaise < 0 ? '-' : ''}{formatMoney(Math.abs(totalPaise), currency)}</strong><ChevronRight className="bundle-chevron" size={15} />
                   </button>
                   <div className="bundle-body" aria-hidden={!expanded}><div className="bundle-content"><div className="bundle-children">{children.map((child, childIndex) => <TransactionRow key={child._id} item={child} currency={currency} onEdit={onEdit} onDelete={onDelete} isNew={newIds.has(child._id)} index={groupIndex * 20 + index + childIndex} selected={selectedIds.has(child._id)} selectionMode={selectionMode} onToggleSelect={toggle} onStartSelect={selectOnly} />)}</div><button type="button" className="bundle-ungroup" tabIndex={expanded ? 0 : -1} onClick={() => ungroup(children)}>Ungroup</button></div></div>
                 </div>)
@@ -1807,11 +1811,11 @@ function TopNavPill({ view, onNavigate, userName }) {
             </button>
           ))}
         </nav>
-        {view === 'dashboard' && <div className="top-nav-actions">
+        <div className="top-nav-actions">
           <button type="button" className="top-nav-account" onClick={() => onNavigate('settings')} aria-label={`Account settings${userName ? ` for ${userName}` : ''}`} title={userName || 'Account settings'}>
             {userName ? <span>{userName.trim().charAt(0).toUpperCase()}</span> : <UserRound size={19} />}
           </button>
-        </div>}
+        </div>
       </header>
     </div>
   )
