@@ -887,7 +887,6 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
   const [error, setError] = useState('')
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const [categoryMonth, setCategoryMonth] = useState('all')
-  const [necessityPeriod, setNecessityPeriod] = useState('month')
   const [dailyRange, setDailyRange] = useState('30D')
   useEffect(() => {
     let active = true
@@ -934,9 +933,6 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
   const [prevYearNumber] = prevMonth.split('-').map(Number)
   const previousMonthDays = new Date(prevYearNumber, prevMonthNumber, 0).getDate()
   const yearTotalPaise = data.yearTotalPaise || 0
-  const necessitySource = necessityPeriod === 'all' ? data.necessityAll : data.necessity
-  const necessityStats = ['essential', 'useful', 'avoidable'].map((necessity) => ({ necessity, amountPaise: necessitySource?.find((row) => row.necessity === necessity)?.amountPaise || 0 }))
-  const necessityTotal = necessityStats.reduce((sum, row) => sum + row.amountPaise, 0)
   const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
   const fullDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
   const dailyTickCount = Math.min(5, daily.length)
@@ -953,13 +949,6 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
             <div className="spending-stat"><span>Daily avg (year)</span><strong>{formatMoney(data.yearElapsedDays ? yearTotalPaise / data.yearElapsedDays : 0, currency)}</strong></div>
             <div className="spending-stat"><span>Daily avg (month)</span><strong>{formatMoney(todayDay ? thisMonthSpend * 100 / todayDay : 0, currency)}</strong></div>
             <div className="spending-stat"><span>Daily avg (last mo)</span><strong>{formatMoney(previousMonthDays ? prevMonthSpend * 100 / previousMonthDays : 0, currency)}</strong></div>
-          </div>
-          <div className="necessity-breakdown">
-            <div className="necessity-head"><strong>Essential / Useful / Avoidable</strong><select className="analytics-month-select" aria-label="Necessity spending period" value={necessityPeriod} onChange={(event) => setNecessityPeriod(event.target.value)}><option value="month">This month</option><option value="all">All time</option></select></div>
-            <div className="necessity-segmented-bar" role="img" aria-label={`${necessityPeriod === 'month' ? 'Current month' : 'All time'} spending split: ${necessityStats.map((row) => `${row.necessity} ${necessityTotal ? Math.round(row.amountPaise / necessityTotal * 100) : 0}%`).join(', ')}`}>
-              {necessityStats.map((row) => <span key={row.necessity} className={`necessity-fill necessity-${row.necessity}`} style={{ width: `${necessityTotal ? row.amountPaise / necessityTotal * 100 : 0}%` }} />)}
-            </div>
-            <div className="necessity-breakdown-legend">{necessityStats.map((row) => <div key={row.necessity}><span><i className={`necessity-dot necessity-${row.necessity}`} />{row.necessity} · {necessityTotal ? Math.round(row.amountPaise / necessityTotal * 100) : 0}%</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>)}</div>
           </div>
         </section>
         <section className="analytics-panel daily-spend-panel editorial-card reveal" style={{ '--stagger': '105ms' }}>
