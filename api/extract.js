@@ -71,7 +71,7 @@ export function validateExtractionResult(value) {
   const transactions = Array.isArray(value?.transactions)
     ? value.transactions
     : Array.isArray(value) ? value : [value]
-  if (!transactions.length || transactions.length > 20) throw new Error('Extraction must contain between one and twenty transactions')
+  if (!transactions.length || transactions.length > 100) throw new Error('Extraction must contain between one and one hundred transactions')
   const normalized = transactions.map(normalizeExtractedTransaction)
   const seen = new Set()
   return normalized.filter((transaction) => {
@@ -104,7 +104,7 @@ Rules:
 - Associate amounts and dates with the descriptions they refer to, even when the transcript mentions descriptions first and amounts later. Use names and explicit references in the full transcript to make those associations.
 - For phrases like "another 300", make a separate transaction and associate the amount with the immediately described item.
 - Include multiple items on the same date separately.
-- Return at most 20 transactions.
+- Extract EVERY distinct transaction present in the text (do not skip or truncate items).
 - Infer expense or income from wording.
 - Reference timezone is Asia/Kolkata.
 - Resolve relative dates and named dates using the current date above. If a month and day are spoken without a year, use the most contextually likely year and set needsReview true if uncertain.
@@ -119,7 +119,7 @@ Rules:
 
 async function groq(text) {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 8000)
+  const timeout = setTimeout(() => controller.abort(), 25000)
   let response
   try {
     response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -129,6 +129,7 @@ async function groq(text) {
     body: JSON.stringify({
       model: 'openai/gpt-oss-120b',
       temperature: 0,
+      max_tokens: 8192,
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: 'You extract structured expense and income transactions.' }, { role: 'user', content: prompt(text) }],
     }),
@@ -143,14 +144,21 @@ async function groq(text) {
 
 async function gemini(text) {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 8000)
+  const timeout = setTimeout(() => controller.abort(), 25000)
   let response
   try {
     response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${process.env.GEMINI_API_KEY}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: controller.signal,
-    body: JSON.stringify({ generationConfig: { temperature: 0, responseMimeType: 'application/json' }, contents: [{ parts: [{ text: prompt(text) }] }] }),
+    body: JSON.stringify({
+      generationConfig: {
+        temperature: 0,
+        maxOutputTokens: 8192,
+        responseMimeType: 'application/json',
+      },
+      contents: [{ parts: [{ text: prompt(text) }] }],
+    }),
     })
   } finally {
     clearTimeout(timeout)
@@ -158,6 +166,16 @@ async function gemini(text) {
   if (!response.ok) throw new Error(`Gemini request failed (${response.status})`)
   const data = await response.json()
   return JSON.parse(data.candidates?.[0]?.content?.parts?.[0]?.text || '{}')
+}
+
+export function splitExtractionChunks(text, chunkSize = 15) {
+  const lines = String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+  if (lines.length <= chunkSize) return [text]
+  const chunks = []
+  for (let i = 0; i < lines.length; i += chunkSize) {
+    chunks.push(lines.slice(i, i + chunkSize).join('\n'))
+  }
+  return chunks
 }
 
 function formatIndiaDate({ year, month, day }) {
@@ -186,18 +204,28 @@ export default async function handler(req, res) {
   if (!requireAuth(req, res)) return
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
   const contentLength = Number(req.headers['content-length'] || 0)
-  if (contentLength > 16 * 1024) return res.status(413).json({ error: 'Request is too large' })
+  if (contentLength > 64 * 1024) return res.status(413).json({ error: 'Request is too large' })
   const text = String(req.body?.text || '').trim()
   if (!text) return res.status(400).json({ error: 'Text is required' })
-  if (text.length > 2000) return res.status(400).json({ error: 'Text is too long' })
+  if (text.length > 12000) return res.status(400).json({ error: 'Text is too long' })
   const provider = (process.env.AI_PROVIDER || 'groq').toLowerCase()
   if (!['groq', 'gemini'].includes(provider)) return res.status(503).json({ error: 'AI extraction is not configured' })
   const apiKey = provider === 'gemini' ? process.env.GEMINI_API_KEY : process.env.GROQ_API_KEY
   if (!apiKey) return res.status(503).json({ error: 'AI extraction is not configured. Contact your administrator.' })
 
-  let providerResult
+  const chunks = splitExtractionChunks(text, 15)
+  const callProvider = provider === 'gemini' ? gemini : groq
+  let mergedRaw
   try {
-    providerResult = provider === 'gemini' ? await gemini(text) : await groq(text)
+    const chunkResults = await Promise.all(chunks.map((chunk) => callProvider(chunk)))
+    const combined = []
+    for (const result of chunkResults) {
+      const list = Array.isArray(result?.transactions)
+        ? result.transactions
+        : Array.isArray(result) ? result : [result]
+      combined.push(...list)
+    }
+    mergedRaw = { transactions: combined }
   } catch (error) {
     if (error.name === 'AbortError') return res.status(504).json({ error: 'AI extraction timed out. Please try again.' })
     if (error instanceof SyntaxError) return res.status(422).json({ error: 'The AI returned unreadable transaction details. Please try again.' })
@@ -206,7 +234,7 @@ export default async function handler(req, res) {
 
   let extracted
   try {
-    extracted = validateExtractionResult(providerResult)
+    extracted = validateExtractionResult(mergedRaw)
   } catch {
     return res.status(422).json({ error: 'The transaction details could not be identified. Try a clearer description.' })
   }

@@ -71,7 +71,7 @@ export async function requestExtraction(text, request) {
     throw new Error('The extraction service returned an invalid response. Try again.')
   }
   const transactions = Array.isArray(extracted.transactions) ? extracted.transactions : [extracted]
-  if (!transactions.length || transactions.length > 20 || transactions.some((item) => !item || typeof item !== 'object' || Array.isArray(item))) {
+  if (!transactions.length || transactions.length > 100 || transactions.some((item) => !item || typeof item !== 'object' || Array.isArray(item))) {
     throw new Error('The extraction service returned an invalid transaction list. Try again.')
   }
   return transactions
