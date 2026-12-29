@@ -63,12 +63,14 @@ export function createSessionCookie(userId = '') {
   const payload = `${issuedAt}.${nonce}.${userId}`
   const value = `${payload}.${sign(payload)}`
   const secure = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
-  return `xpensivee_session=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24}${secure ? '; Secure' : ''}`
+  const sameSite = process.env.APP_CROSS_SITE_COOKIE === 'true' ? 'None' : 'Lax'
+  return `xpensivee_session=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${60 * 60 * 24}${secure ? '; Secure' : ''}`
 }
 
 export function clearSessionCookie() {
   const secure = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
-  return `xpensivee_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? '; Secure' : ''}`
+  const sameSite = process.env.APP_CROSS_SITE_COOKIE === 'true' ? 'None' : 'Lax'
+  return `xpensivee_session=; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=0${secure ? '; Secure' : ''}`
 }
 
 export function requireAuth(req, res) {

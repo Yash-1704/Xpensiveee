@@ -12,6 +12,9 @@ import {
   applyExtraction, createExtractionGate, createReviewDraft, requestExtraction,
   requestScreenshotScan, requestTranscription, saveReviewBatch, validateReviewDraft,
 } from './transactionExtraction.js'
+import { resolveApiUrl } from './lib/apiBase.js'
+import { Capacitor } from '@capacitor/core'
+import { CapacitorUpdater } from '@capgo/capacitor-updater'
 import { createHoldToTalkController, isAudioCaptureSupported } from './holdToTalk.js'
 import { createTransactionRevision } from './transactionRevision.js'
 import { createDataCache } from './dataCache.js'
@@ -219,7 +222,7 @@ function InlineMicButton({ onTranscribed, onStart, disabled = false, label = 'Di
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(path, { credentials: 'include', ...options,
+  const response = await fetch(resolveApiUrl(path), { credentials: 'include', ...options,
     headers: { 'Content-Type': 'application/json', ...options.headers } })
   if (response.status === 401) throw new Error('AUTH_REQUIRED')
   if (!response.ok) {
@@ -986,6 +989,20 @@ const ACCENT_PRESETS = [
   { id: 'rose', label: 'Coral Rose', color: '#FB7185' },
 ]
 const VALID_ACCENT_IDS = new Set(ACCENT_PRESETS.map((preset) => preset.id))
+const OTA_UPDATE_URL = String(import.meta.env.VITE_OTA_UPDATE_URL || '').trim()
+const EMBEDDED_APP_VERSION = String(import.meta.env.VITE_APP_VERSION || '1.0.0')
+
+function compareBundleVersions(left, right) {
+  const parse = (version) => String(version || '').replace(/^v/i, '').split('.').map((part) => Number.parseInt(part, 10) || 0)
+  const a = parse(left)
+  const b = parse(right)
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (a[index] || 0) - (b[index] || 0)
+    if (difference) return Math.sign(difference)
+  }
+  return 0
+}
+
 function readStoredAccent(userId = '') {
   const stored = (userId && localStorage.getItem(`xpensivee:${userId}:accent`)) || localStorage.getItem('xpensivee-accent')
   return stored && VALID_ACCENT_IDS.has(stored) ? stored : 'ivory'
@@ -1002,6 +1019,47 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, u
   const [profileBusy, setProfileBusy] = useState(false)
   const [passwordBusy, setPasswordBusy] = useState(false)
   const [profileEditing, setProfileEditing] = useState(false)
+  const [installedVersion, setInstalledVersion] = useState(EMBEDDED_APP_VERSION)
+  const [otaStatus, setOtaStatus] = useState('')
+  const [otaBusy, setOtaBusy] = useState(false)
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return undefined
+    let active = true
+    CapacitorUpdater.current().then(({ bundle, native }) => {
+      if (!active) return
+      const version = bundle?.version && bundle.version !== 'builtin' ? bundle.version : native
+      if (version && version !== 'builtin') setInstalledVersion(version)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  async function checkForUpdates() {
+    if (!Capacitor.isNativePlatform() || otaBusy) return
+    setOtaBusy(true)
+    setOtaStatus('Checking for updates…')
+    try {
+      if (!OTA_UPDATE_URL) throw new Error('VITE_OTA_UPDATE_URL is not configured.')
+      const response = await fetch(OTA_UPDATE_URL, { cache: 'no-store' })
+      if (!response.ok) throw new Error(`Update manifest request failed (${response.status}).`)
+      const payload = await response.json()
+      const remote = payload.version ? payload : JSON.parse(payload.body || '{}')
+      const remoteVersion = String(remote.version || '').trim()
+      const bundleUrl = String(remote.bundleUrl || remote.distUrl || '').trim()
+      if (!remoteVersion || !bundleUrl) throw new Error('Update manifest is missing version or bundle URL.')
+      if (compareBundleVersions(remoteVersion, installedVersion) <= 0) {
+        setOtaStatus("You're up to date")
+        return
+      }
+      setOtaStatus('Downloading update…')
+      const bundle = await CapacitorUpdater.download({ version: remoteVersion, url: bundleUrl })
+      await CapacitorUpdater.set({ id: bundle.id })
+    } catch {
+      setOtaStatus('Update failed—try again')
+    } finally {
+      setOtaBusy(false)
+    }
+  }
   async function saveProfile(event) {
     event.preventDefault()
     setProfileBusy(true); setProfileFeedback(null)
@@ -1100,6 +1158,7 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, u
           <select value={currency} onChange={(event) => setCurrency(event.target.value)}><option value="INR">INR · ₹</option><option value="USD">USD · $</option><option value="EUR">EUR · €</option></select>
         </div>
         <button className="settings-row settings-button" onClick={exportCsv}><div><strong>Export data</strong><span>Download all transactions as CSV</span></div><Download size={20} /></button>
+        {Capacitor.isNativePlatform() && <div className="settings-row ota-update-row"><div><strong>App version</strong><span>v{installedVersion}</span>{otaStatus && <small role="status" aria-live="polite">{otaStatus}</small>}</div><button type="button" className="secondary-button" onClick={checkForUpdates} disabled={otaBusy}>{otaBusy ? 'Checking…' : 'Check for updates'}</button></div>}
         <button className="settings-row settings-button" onClick={onLogout}><div><strong>Log out</strong><span>Sign out of this account</span></div><LogOut size={20} /></button>
       </section>
       <section className="app-info"><div className="brand-mark small"><img src="/icon.svg" alt="" /></div><div><strong>Xpensivee</strong><span>Personal finance tracker · Mobile PWA</span></div></section>
@@ -1905,6 +1964,11 @@ export default function App() {
   const reducedMotion = usePrefersReducedMotion()
 
   useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return
+    CapacitorUpdater.notifyAppReady().catch(() => {})
+  }, [])
+
+  useEffect(() => {
     if (!toast) return undefined
     const timer = window.setTimeout(() => setToast(null), 2400)
     return () => window.clearTimeout(timer)
@@ -1912,7 +1976,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#09090b' : '#f5f7fa')
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#0a0b0e' : '#f5f7fa')
     if (userId) localStorage.setItem(`xpensivee:${userId}:theme`, theme)
   }, [theme, userId])
   useEffect(() => {
