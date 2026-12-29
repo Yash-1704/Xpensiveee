@@ -1,7 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#6d28d9"/>
-  <rect x="112" y="128" width="288" height="256" rx="36" fill="#f5f3ff"/>
-  <path d="M112 208h288" stroke="#a78bfa" stroke-width="24"/>
-  <circle cx="320" cy="292" r="44" fill="#8b5cf6"/>
-  <path d="M320 250v84M292 292h56" stroke="#fff" stroke-width="18" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="emerald" x1="70" y1="62" x2="440" y2="455" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4ce1b0"/>
+      <stop offset=".52" stop-color="#12b98a"/>
+      <stop offset="1" stop-color="#08725f"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="256" y1="42" x2="256" y2="308" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity=".27"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="188" y1="194" x2="310" y2="337" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#128266"/>
+      <stop offset="1" stop-color="#075c50"/>
+    </linearGradient>
+    <filter id="paper-shadow" x="96" y="108" width="320" height="328" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="9"/>
+      <feOffset dy="9"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".2"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#emerald)"/>
+  <rect x="8" y="8" width="496" height="496" rx="110" fill="url(#shine)" opacity=".7"/>
+  <rect x="7" y="7" width="498" height="498" rx="110" fill="none" stroke="#d9fff2" stroke-opacity=".25" stroke-width="7"/>
+  <path filter="url(#paper-shadow)" fill="#fbfffd" d="M177 132h158c23 0 40 13 49 34 4 9-2 19-12 19h-6c-9 0-16 7-16 16v143c0 24-19 43-43 43H205c-24 0-43-19-43-43V201c0-9-7-16-16-16h-7c-10 0-16-10-12-19 9-21 26-34 50-34Z"/>
+  <path d="M190 224h83" fill="none" stroke="url(#ink)" stroke-linecap="round" stroke-width="16"/>
+  <circle cx="307" cy="224" r="8" fill="#0d765e"/>
+  <path d="M190 276h119" fill="none" stroke="url(#ink)" stroke-linecap="round" stroke-width="16"/>
 </svg>

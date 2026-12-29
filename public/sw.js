@@ -1,5 +1,9 @@
-const CACHE = 'xpensivee-static-v2'
-const ASSETS = ['/', '/manifest.webmanifest', '/icon.svg']
+const CACHE = 'xpensivee-static-v4'
+const ASSETS = [
+  '/', '/manifest.webmanifest', '/icon.svg', '/favicon.svg',
+  '/icons/favicon-32.png', '/icons/apple-touch-icon.png',
+  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png',
+]
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)))

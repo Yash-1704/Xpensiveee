@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  BarChart3, Bell, ChevronLeft, ChevronRight, Download, LayoutDashboard,
+  BarChart3, ChevronLeft, ChevronRight, Download, LayoutDashboard,
   Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, WalletCards,
-  X, Pencil, ArrowUpRight, ArrowDownRight, Sparkles, CalendarDays, LogOut,
+  X, Pencil, Sparkles, LogOut,
 } from 'lucide-react'
 import {
   BarChart, Bar, CartesianGrid, LineChart, Line, PieChart, Pie, Cell,
@@ -13,9 +13,10 @@ import {
   saveReviewBatch, validateReviewDraft,
 } from './transactionExtraction.js'
 import { createHoldToTalkController } from './holdToTalk.js'
+import { createTransactionRevision } from './transactionRevision.js'
 
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
-const colors = ['#8b5cf6', '#22c55e', '#f59e0b', '#38bdf8', '#f472b6', '#ef4444', '#14b8a6', '#a3a3a3']
+const colors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--brand-strong)', 'var(--muted)']
 const formatMoney = (paise, currency = 'INR') =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency, maximumFractionDigits: 2 }).format(paise / 100)
 const todayIso = () => new Date().toISOString().slice(0, 10)
@@ -47,7 +48,7 @@ function Login({ onLogin }) {
   return (
     <main className="login-shell">
       <form className="login-card" onSubmit={submit}>
-        <div className="brand-mark"><WalletCards size={26} /></div>
+        <div className="brand-mark"><img src="/icon.svg" alt="" /></div>
         <h1>Xpensivee</h1>
         <p>Private expense tracker</p>
         <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Application password" autoFocus />
@@ -58,18 +59,26 @@ function Login({ onLogin }) {
   )
 }
 
-function StatCard({ label, value, accent, icon: Icon, trend }) {
+function EmptyState({ text = 'Your first entry will show up here.', onAction, actionLabel = 'Add transaction' }) {
   return (
-    <section className="stat-card">
-      <div className="stat-head"><span>{label}</span><div className={`stat-icon ${accent}`}>{Icon && <Icon size={18} />}</div></div>
-      <strong>{value}</strong>
-      {trend && <small>{trend}</small>}
-    </section>
+    <div className="empty-state">
+      <ReceiptText size={28} />
+      <span>{text}</span>
+      {onAction && <button className="secondary-button empty-action" onClick={onAction}>{actionLabel}</button>}
+    </div>
   )
 }
 
-function EmptyState({ text = 'No transactions yet' }) {
-  return <div className="empty-state"><ReceiptText size={28} /><span>{text}</span></div>
+function PageSkeleton({ variant = 'dashboard' }) {
+  return (
+    <div className={`page-stack page-skeleton ${variant}`} role="status" aria-label={`Loading ${variant}`} aria-busy="true">
+      <span className="skeleton-title" />
+      {variant === 'dashboard' && <><span className="skeleton-hero" /><div className="skeleton-panels"><span /><span /></div></>}
+      {variant === 'analytics' && <div className="skeleton-panels"><span /><span /></div>}
+      {variant === 'transactions' && <div className="skeleton-rows">{Array.from({ length: 5 }, (_, index) => <span key={index} />)}</div>}
+      <span className="sr-only">Loading content</span>
+    </div>
+  )
 }
 
 function TransactionRow({ item, currency, onEdit, onDelete }) {
@@ -89,14 +98,21 @@ function TransactionRow({ item, currency, onEdit, onDelete }) {
   )
 }
 
-function Dashboard({ currency, onEdit, onDelete, refreshKey }) {
+function Dashboard({ currency, onEdit, onDelete, onAdd, revision }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
+  const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   useEffect(() => {
-    api('/api/dashboard').then((response) => response.json()).then(setData).catch((err) => setError(err.message))
-  }, [refreshKey])
-  if (error) return <div className="error-banner">{error}</div>
-  if (!data) return <div className="loading">Loading dashboard...</div>
+    const controller = new AbortController()
+    api('/api/dashboard', { signal: controller.signal }).then((response) => response.json()).then((nextData) => {
+      setData(nextData)
+      setError('')
+    }).catch((err) => { if (err.name !== 'AbortError') setError(err.message) })
+    return () => controller.abort()
+  }, [revision, revisionNumber])
+  if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
+  if (!data) return <PageSkeleton />
+  const categorySpend = data.categoryRows.reduce((total, row) => total + row.amountPaise, 0)
   const months = data.monthlyRows.map((row) => ({
     name: new Date(row.year, row.month - 1).toLocaleDateString('en-IN', { month: 'short' }),
     amount: row.amountPaise / 100,
@@ -104,39 +120,44 @@ function Dashboard({ currency, onEdit, onDelete, refreshKey }) {
   return (
     <div className="page-stack">
       <header className="page-header">
-        <div><p>Overview</p><h1>Good to see you</h1></div>
-        <button className="icon-button" aria-label="Notifications"><Bell size={19} /></button>
+        <div><p>Your money, at a glance</p><h1>Overview</h1></div>
       </header>
-      <div className="stats-grid">
-        <StatCard label="This month" value={formatMoney(data.monthExpense, currency)} accent="violet" icon={ArrowUpRight} />
-        <StatCard label="Income" value={formatMoney(data.monthIncome, currency)} accent="green" icon={ArrowDownRight} />
-        <StatCard label="Balance" value={formatMoney(data.balance, currency)} accent="blue" icon={WalletCards} />
-        <StatCard label="Today" value={formatMoney(data.todayExpense, currency)} accent="orange" icon={CalendarDays} />
-      </div>
+      {error && <div className="error-banner" role="alert">Could not refresh the latest totals. Showing the last saved view.</div>}
+      <section className="balance-hero glass-surface" aria-label="Balance summary">
+        <div className="balance-hero-top">
+          <div><span className="balance-label">Available balance</span><strong className="balance-amount">{formatMoney(data.balance, currency)}</strong></div>
+          <div className="balance-mark"><WalletCards size={23} /></div>
+        </div>
+        <div className="balance-details">
+          <div><span>Income this month</span><strong className="positive">{formatMoney(data.monthIncome, currency)}</strong></div>
+          <div><span>Spent this month</span><strong className="negative">{formatMoney(data.monthExpense, currency)}</strong></div>
+          <div><span>Spent today</span><strong>{formatMoney(data.todayExpense, currency)}</strong></div>
+        </div>
+      </section>
       <div className="dashboard-grid">
-        <section className="panel chart-panel">
+        <section className="chart-section">
           <div className="panel-head"><div><span>Spending trend</span><small>Last 6 months</small></div></div>
           {months.length ? (
             <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%">
-              <BarChart data={months} margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
+              <BarChart data={months} barCategoryGap="38%" margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
                 <XAxis dataKey="name" tick={{ fill: 'var(--muted)', fontSize: 12 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Tooltip cursor={{ fill: 'rgba(139,92,246,.08)' }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12 }} />
-                <Bar dataKey="amount" fill="#8b5cf6" radius={[7, 7, 2, 2]} />
+                <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
+                <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} cursor={{ fill: 'var(--panel-2)' }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
+                <Bar dataKey="amount" fill="var(--brand)" maxBarSize={44} radius={[10, 10, 4, 4]} />
               </BarChart>
             </ResponsiveContainer></div>
-          ) : <EmptyState text="Your spending chart will appear here" />}
+          ) : <EmptyState text="Log an expense to start your spending trend." />}
         </section>
-        <section className="panel category-panel">
+        <section className="category-section">
           <div className="panel-head"><div><span>By category</span><small>This month</small></div></div>
           {data.categoryRows.length ? (
             <>
               <div className="category-chart"><ResponsiveContainer width="100%" height="100%">
                 <PieChart><Pie data={data.categoryRows} dataKey="amountPaise" nameKey="category" innerRadius={48} outerRadius={70} paddingAngle={3}>
                   {data.categoryRows.map((row, index) => <Cell key={row.category} fill={colors[index % colors.length]} />)}
-                </Pie><Tooltip formatter={(value) => formatMoney(value, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12 }} /></PieChart>
-              </ResponsiveContainer></div>
+                </Pie><Tooltip formatter={(value) => formatMoney(value, currency)} wrapperClassName="chart-tooltip" contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} /></PieChart>
+              </ResponsiveContainer><div className="category-center"><span>Spent this month</span><strong>{formatMoney(categorySpend, currency)}</strong></div></div>
               <div className="category-list">{data.categoryRows.slice(0, 5).map((row, index) => (
                 <div key={row.category}><span><i style={{ background: colors[index % colors.length] }} />{row.category}</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>
               ))}</div>
@@ -144,30 +165,41 @@ function Dashboard({ currency, onEdit, onDelete, refreshKey }) {
           ) : <EmptyState text="No expenses this month" />}
         </section>
       </div>
-      <section className="panel recent-panel">
+      <section className="recent-section">
         <div className="panel-head"><div><span>Recent transactions</span><small>Latest activity</small></div></div>
         {data.recent.length ? data.recent.map((item) => (
           <TransactionRow key={item._id} item={item} currency={currency} onEdit={onEdit} onDelete={onDelete} />
-        )) : <EmptyState />}
+        )) : <EmptyState text="Your first entry will show up here." onAction={onAdd} />}
       </section>
     </div>
   )
 }
 
-function Transactions({ currency, onEdit, onDelete, refreshKey }) {
+function Transactions({ currency, onEdit, onDelete, revision }) {
   const [items, setItems] = useState([])
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
+  const [pageState, setPageState] = useState(() => ({ page: 1, revision: revision.getSnapshot() }))
   const [filters, setFilters] = useState({ search: '', type: '', category: '', from: '', to: '' })
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
+  const page = pageState.revision === revisionNumber ? pageState.page : 1
   useEffect(() => {
+    const controller = new AbortController()
     const params = new URLSearchParams({ page, limit: '20', ...filters })
-    api(`/api/transactions?${params}`).then((response) => response.json()).then((data) => {
+    api(`/api/transactions?${params}`, { signal: controller.signal }).then((response) => response.json()).then((data) => {
       setItems(data.items); setTotal(data.total)
-    }).finally(() => setLoading(false))
-  }, [page, filters, refreshKey])
+      setError('')
+      setLoading(false)
+    }).catch((err) => { if (err.name !== 'AbortError') { setError(err.message); setLoading(false) } })
+    return () => controller.abort()
+  }, [page, filters, revisionNumber])
   const pages = Math.max(1, Math.ceil(total / 20))
-  function updateFilter(key, value) { setLoading(true); setPage(1); setFilters((current) => ({ ...current, [key]: value })) }
+  function updateFilter(key, value) {
+    setLoading(true)
+    setPageState({ page: 1, revision: revisionNumber })
+    setFilters((current) => ({ ...current, [key]: value }))
+  }
   return (
     <div className="page-stack">
       <header className="page-header"><div><p>Money log</p><h1>Transactions</h1></div></header>
@@ -178,56 +210,68 @@ function Transactions({ currency, onEdit, onDelete, refreshKey }) {
         <input type="date" value={filters.from} onChange={(event) => updateFilter('from', event.target.value)} aria-label="From date" />
         <input type="date" value={filters.to} onChange={(event) => updateFilter('to', event.target.value)} aria-label="To date" />
       </section>
-      <section className="panel transaction-list">
-        {loading ? <div className="loading">Loading...</div> : items.length ? items.map((item) => (
+      {error && <div className="error-banner" role="alert">{error}</div>}
+      <section className="transaction-list">
+        {loading ? <PageSkeleton variant="transactions" /> : items.length ? items.map((item) => (
           <TransactionRow key={item._id} item={item} currency={currency} onEdit={onEdit} onDelete={onDelete} />
         )) : <EmptyState text="No transactions match these filters" />}
         {total > 0 && <div className="pagination">
           <span>{(page - 1) * 20 + 1}-{Math.min(page * 20, total)} of {total}</span>
-          <button className="icon-button" disabled={page === 1} onClick={() => { setLoading(true); setPage(page - 1) }}><ChevronLeft size={18} /></button>
-          <button className="icon-button" disabled={page >= pages} onClick={() => { setLoading(true); setPage(page + 1) }}><ChevronRight size={18} /></button>
+          <button className="icon-button" disabled={page === 1} onClick={() => { setLoading(true); setPageState({ page: page - 1, revision: revisionNumber }) }}><ChevronLeft size={18} /></button>
+          <button className="icon-button" disabled={page >= pages} onClick={() => { setLoading(true); setPageState({ page: page + 1, revision: revisionNumber }) }}><ChevronRight size={18} /></button>
         </div>}
       </section>
     </div>
   )
 }
 
-function Analytics({ currency }) {
+function Analytics({ currency, revision }) {
   const [data, setData] = useState(null)
-  useEffect(() => { api('/api/analytics').then((response) => response.json()).then(setData) }, [])
-  if (!data) return <div className="loading">Loading analytics...</div>
+  const [error, setError] = useState('')
+  const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
+  useEffect(() => {
+    const controller = new AbortController()
+    api('/api/analytics', { signal: controller.signal }).then((response) => response.json()).then((nextData) => {
+      setData(nextData)
+      setError('')
+    }).catch((err) => { if (err.name !== 'AbortError') setError(err.message) })
+    return () => controller.abort()
+  }, [revision, revisionNumber])
+  if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
+  if (!data) return <PageSkeleton variant="analytics" />
   const daily = data.daily.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
   const monthly = data.monthly.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
   return (
     <div className="page-stack">
       <header className="page-header"><div><p>Insights</p><h1>Analytics</h1></div></header>
+      {error && <div className="error-banner" role="alert">Could not refresh analytics. Showing the last saved view.</div>}
       <div className="analytics-grid">
-        <section className="panel analytics-panel">
+        <section className="analytics-panel">
           <div className="panel-head"><div><span>Income vs expense</span><small>Monthly</small></div></div>
           {monthly.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
-            <BarChart data={monthly} margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
+            <BarChart data={monthly} barCategoryGap="28%" margin={{ top: 8, right: 4, bottom: 0, left: -25 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
               <XAxis dataKey="month" tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12 }} />
-              <Bar dataKey="income" fill="#22c55e" radius={[5, 5, 0, 0]} />
-              <Bar dataKey="expense" fill="#8b5cf6" radius={[5, 5, 0, 0]} />
+              <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
+              <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
+              <Bar dataKey="income" fill="var(--income)" maxBarSize={36} radius={[9, 9, 3, 3]} />
+              <Bar dataKey="expense" fill="var(--expense)" maxBarSize={36} radius={[9, 9, 3, 3]} />
             </BarChart>
           </ResponsiveContainer></div> : <EmptyState />}
         </section>
-        <section className="panel analytics-panel">
+        <section className="analytics-panel">
           <div className="panel-head"><div><span>Daily expenditure</span><small>Recent activity</small></div></div>
           {daily.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
             <LineChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -25 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
               <XAxis dataKey="date" hide />
-              <YAxis tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 12 }} />
-              <Line type="monotone" dataKey="expense" stroke="#8b5cf6" strokeWidth={3} dot={false} />
+              <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
+              <Tooltip wrapperClassName="chart-tooltip" allowEscapeViewBox={{ x: false, y: true }} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
+              <Line type="monotone" dataKey="expense" stroke="var(--expense)" strokeWidth={2.5} dot={false} />
             </LineChart>
           </ResponsiveContainer></div> : <EmptyState />}
         </section>
-        <section className="panel analytics-category">
+        <section className="analytics-category">
           <div className="panel-head"><div><span>Category breakdown</span><small>All recorded spending</small></div></div>
           {data.category.length ? data.category.map((row, index) => (
             <div className="category-progress" key={row.category}>
@@ -425,11 +469,13 @@ function AddModal({ item, onClose, onSaved }) {
         })
         await response.json()
       }, setDrafts)
-      if (result.drafts.length && result.remaining === 0) {
-        onSaved()
-      } else {
+      if (result.savedThisAttempt > 0) onSaved({ count: result.savedThisAttempt, close: result.remaining === 0 })
+      if (result.drafts.length && result.remaining === 0) setError('')
+      else {
         setError(`${result.savedThisAttempt ? `${result.savedThisAttempt} saved. ` : ''}${result.remaining} still need review or could not be saved. You can retry without resending saved transactions.`)
       }
+    } catch (err) {
+      setError(err.message === 'AUTH_REQUIRED' ? 'Please sign in again.' : err.message || 'Could not save transactions.')
     } finally {
       saveGate.finish()
       setBatchSaving(false)
@@ -442,8 +488,9 @@ function AddModal({ item, onClose, onSaved }) {
 
   async function save(event) {
     event?.preventDefault()
-    if (!preview.amount || Number(preview.amount) <= 0) { setError('Enter a valid amount'); return }
-    if (!preview.title.trim()) { setError('Enter a title'); return }
+    if (!saveGate.begin()) return
+    if (!preview.amount || Number(preview.amount) <= 0) { saveGate.finish(); setError('Enter a valid amount'); return }
+    if (!preview.title.trim()) { saveGate.finish(); setError('Enter a title'); return }
     setLoading(true); setError('')
     try {
       const amountPaise = Math.round(Number(preview.amount) * 100)
@@ -452,14 +499,14 @@ function AddModal({ item, onClose, onSaved }) {
         body: JSON.stringify({ ...preview, amountPaise }),
       })
       await response.json()
-      onSaved()
+      onSaved({ count: item ? 0 : 1, updated: Boolean(item), close: true })
     } catch (err) { setError(err.message || 'Could not save transaction') }
-    finally { setLoading(false) }
+    finally { saveGate.finish(); setLoading(false) }
   }
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" onMouseDown={(event) => event.target === event.currentTarget && !batchSaving && onClose()}>
-      <div className="modal-card">
+      <div className="modal-card glass-surface">
         <header className="modal-header"><div><p>{item ? 'Edit transaction' : 'New transaction'}</p><h2>{item ? 'Update details' : 'Add an entry'}</h2></div><button className="icon-button" onClick={onClose} disabled={batchSaving}><X size={19} /></button></header>
         {!item && <div className="entry-options">
           <button className={mode === 'manual' ? 'active' : ''} onClick={() => setMode('manual')}><ReceiptText size={18} /><span>Manual</span></button>
@@ -558,12 +605,20 @@ export default function App() {
   const [authChecked, setAuthChecked] = useState(false)
   const [view, setView] = useState('dashboard')
   const [modal, setModal] = useState(null)
-  const [refreshKey, setRefreshKey] = useState(0)
+  const [revision] = useState(createTransactionRevision)
+  const [toast, setToast] = useState(null)
   const [currency, setCurrency] = useState(() => localStorage.getItem('xpensivee-currency') || 'INR')
   const [theme, setTheme] = useState(() => localStorage.getItem('xpensivee-theme') || 'dark')
 
   useEffect(() => {
+    if (!toast) return undefined
+    const timer = window.setTimeout(() => setToast(null), 2400)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#09090b' : '#f5f7fa')
     localStorage.setItem('xpensivee-theme', theme)
   }, [theme])
   useEffect(() => { localStorage.setItem('xpensivee-currency', currency) }, [currency])
@@ -577,13 +632,20 @@ export default function App() {
     if (!window.confirm(`Delete "${item.title}"?`)) return
     try {
       await api(`/api/transactions?id=${item._id}`, { method: 'DELETE' })
-      setRefreshKey((key) => key + 1)
+      revision.invalidate()
+      setToast({ message: 'Transaction removed', kind: 'success' })
     } catch (error) {
-      window.alert(error.message === 'AUTH_REQUIRED' ? 'Please sign in again' : error.message || 'Could not delete transaction')
+      setToast({ message: error.message === 'AUTH_REQUIRED' ? 'Please sign in again' : error.message || 'Could not delete transaction', kind: 'error' })
     }
   }
 
-  function saved() { setModal(null); setRefreshKey((key) => key + 1) }
+  function saved({ count = 0, updated = false, close = true } = {}) {
+    if (close) setModal(null)
+    if (count > 0 || updated) revision.invalidate()
+    if (updated) setToast({ message: 'Transaction updated', kind: 'success' })
+    else if (count === 1) setToast({ message: 'Transaction added', kind: 'success' })
+    else if (count > 1) setToast({ message: `${count} transactions added`, kind: 'success' })
+  }
   async function logout() {
     try { await api('/api/logout', { method: 'POST' }) } catch {}
     setAuthenticated(false)
@@ -594,30 +656,31 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><div className="brand-mark"><WalletCards size={21} /></div><strong>Xpensivee</strong></div>
+        <div className="brand"><div className="brand-mark"><img src="/icon.svg" alt="" /></div><strong>Xpensivee</strong></div>
         <nav>
-          <button className={view === 'dashboard' ? 'active' : ''} onClick={() => setView('dashboard')}><LayoutDashboard size={19} /><span>Dashboard</span></button>
-          <button className={view === 'transactions' ? 'active' : ''} onClick={() => setView('transactions')}><ReceiptText size={19} /><span>Transactions</span></button>
-          <button className={view === 'analytics' ? 'active' : ''} onClick={() => setView('analytics')}><BarChart3 size={19} /><span>Analytics</span></button>
-          <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><SettingsIcon size={19} /><span>Settings</span></button>
+          <button className={view === 'dashboard' ? 'active glass-surface' : ''} onClick={() => setView('dashboard')}><LayoutDashboard size={19} /><span>Dashboard</span></button>
+          <button className={view === 'transactions' ? 'active glass-surface' : ''} onClick={() => setView('transactions')}><ReceiptText size={19} /><span>Transactions</span></button>
+          <button className={view === 'analytics' ? 'active glass-surface' : ''} onClick={() => setView('analytics')}><BarChart3 size={19} /><span>Analytics</span></button>
+          <button className={view === 'settings' ? 'active glass-surface' : ''} onClick={() => setView('settings')}><SettingsIcon size={19} /><span>Settings</span></button>
         </nav>
         <button className="sidebar-logout" onClick={logout}><LogOut size={18} /><span>Lock app</span></button>
       </aside>
       <main className="main-content">
-        {view === 'dashboard' && <Dashboard currency={currency} refreshKey={refreshKey} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
-        {view === 'transactions' && <Transactions currency={currency} refreshKey={refreshKey} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
-        {view === 'analytics' && <Analytics currency={currency} />}
+        {view === 'dashboard' && <Dashboard currency={currency} revision={revision} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+        {view === 'transactions' && <Transactions currency={currency} revision={revision} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+        {view === 'analytics' && <Analytics currency={currency} revision={revision} />}
         {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} onLogout={logout} />}
       </main>
-      <button className="fab" onClick={() => setModal({})} aria-label="Add transaction"><Plus size={24} /></button>
-      <nav className="mobile-nav">
+      <nav className="mobile-nav glass-surface">
         <button className={view === 'dashboard' ? 'active' : ''} onClick={() => setView('dashboard')}><LayoutDashboard size={20} /><span>Home</span></button>
         <button className={view === 'transactions' ? 'active' : ''} onClick={() => setView('transactions')}><ReceiptText size={20} /><span>Entries</span></button>
-        <div />
+        <button className="dock-add glass-surface" onClick={() => setModal({})} aria-label="Add transaction"><Plus size={24} /></button>
         <button className={view === 'analytics' ? 'active' : ''} onClick={() => setView('analytics')}><BarChart3 size={20} /><span>Insights</span></button>
         <button className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}><SettingsIcon size={20} /><span>Settings</span></button>
       </nav>
+      <button className="fab glass-surface" onClick={() => setModal({})} aria-label="Add transaction"><Plus size={24} /></button>
       {modal && <AddModal item={modal._id ? modal : null} onClose={() => setModal(null)} onSaved={saved} />}
+      {toast && <div className={`toast glass-surface ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}>{toast.message}</div>}
     </div>
   )
 }
