@@ -222,7 +222,7 @@ function InlineMicButton({ onTranscribed, onStart, disabled = false, label = 'Di
 }
 
 async function api(path, options = {}) {
-  const response = await fetch(resolveApiUrl(path), { credentials: 'include', ...options,
+  const response = await fetch(resolveApiUrl(path), { ...options, credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...options.headers } })
   if (response.status === 401) throw new Error('AUTH_REQUIRED')
   if (!response.ok) {
@@ -1040,7 +1040,7 @@ function Settings({ currency, setCurrency, theme, setTheme, accent, setAccent, u
     setOtaStatus('Checking for updates…')
     try {
       if (!OTA_UPDATE_URL) throw new Error('VITE_OTA_UPDATE_URL is not configured.')
-      const response = await fetch(OTA_UPDATE_URL, { cache: 'no-store' })
+      const response = await fetch(OTA_UPDATE_URL, { cache: 'no-store', credentials: 'omit' })
       if (!response.ok) throw new Error(`Update manifest request failed (${response.status}).`)
       const payload = await response.json()
       const remote = payload.version ? payload : JSON.parse(payload.body || '{}')

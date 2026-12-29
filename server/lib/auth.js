@@ -7,13 +7,20 @@ export function setCors(req, res) {
   setSecurityHeaders(res)
   const origin = req.headers.origin
   const host = req.headers['x-forwarded-host'] || req.headers.host
-  const allowedOrigin = process.env.APP_ALLOWED_ORIGIN
+  const allowedOrigins = String(process.env.APP_ALLOWED_ORIGIN || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      try { return new URL(value).origin } catch { return null }
+    })
+    .filter(Boolean)
   let originAllowed = !origin
   if (origin) {
     try {
       const originUrl = new URL(origin)
       originAllowed =
-        (allowedOrigin && origin === allowedOrigin.replace(/\/$/, '')) ||
+        allowedOrigins.includes(originUrl.origin) ||
         (host && originUrl.host === host) ||
         ['localhost', '127.0.0.1'].includes(originUrl.hostname)
     } catch {
@@ -62,13 +69,13 @@ export function createSessionCookie(userId = '') {
   const nonce = crypto.randomBytes(24).toString('base64url')
   const payload = `${issuedAt}.${nonce}.${userId}`
   const value = `${payload}.${sign(payload)}`
-  const secure = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
+  const secure = process.env.APP_CROSS_SITE_COOKIE === 'true' || process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
   const sameSite = process.env.APP_CROSS_SITE_COOKIE === 'true' ? 'None' : 'Lax'
   return `xpensivee_session=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=${60 * 60 * 24}${secure ? '; Secure' : ''}`
 }
 
 export function clearSessionCookie() {
-  const secure = process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
+  const secure = process.env.APP_CROSS_SITE_COOKIE === 'true' || process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production'
   const sameSite = process.env.APP_CROSS_SITE_COOKIE === 'true' ? 'None' : 'Lax'
   return `xpensivee_session=; Path=/; HttpOnly; SameSite=${sameSite}; Max-Age=0${secure ? '; Secure' : ''}`
 }
