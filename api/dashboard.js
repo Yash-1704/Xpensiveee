@@ -26,13 +26,26 @@ export default async function handler(req, res) {
     }
     const monthlyStart = indiaStartUtc(monthlyYear, monthlyMonth)
 
+    const categoryMonthParam = String(req.query?.categoryMonth || '').trim()
+    let catYear = india.year
+    let catMonth = india.month
+    if (/^\d{4}-\d{2}$/.test(categoryMonthParam)) {
+      const [y, m] = categoryMonthParam.split('-').map(Number)
+      if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12) {
+        catYear = y
+        catMonth = m
+      }
+    }
+    const catMonthStart = indiaStartUtc(catYear, catMonth)
+    const catNextMonth = nextMonthUtc(catYear, catMonth)
+
     const [monthRows, todayRows, previousRows, recent, categoryRows, monthlyRows] = await Promise.all([
       collection.find({ transactionDate: { $gte: monthStart, $lt: nextMonth } }).toArray(),
       collection.find({ type: 'expense', transactionDate: { $gte: todayStart, $lt: todayEnd } }).toArray(),
       collection.find({ transactionDate: { $gte: previousMonth, $lt: monthStart } }).toArray(),
       collection.find().sort({ transactionDate: -1, createdAt: -1 }).limit(6).toArray(),
       collection.aggregate([
-        { $match: { type: 'expense', transactionDate: { $gte: monthStart, $lt: nextMonth } } },
+        { $match: { type: 'expense', transactionDate: { $gte: catMonthStart, $lt: catNextMonth } } },
         { $group: { _id: '$category', amountPaise: { $sum: '$amountPaise' } } },
         { $sort: { amountPaise: -1 } },
       ]).toArray(),

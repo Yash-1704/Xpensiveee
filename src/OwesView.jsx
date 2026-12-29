@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowLeft, Check, CheckCircle2, ChevronRight, GitMerge, Mic, Pencil, Plus,
   Search, Trash2, Users, X,
@@ -299,7 +300,7 @@ function OweModal({
     }
   }
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" role="dialog" aria-modal="true" onMouseDown={(e) => e.target === e.currentTarget && !loading && onClose()}>
       <div className="modal-card glass-surface">
         <header className="modal-header">
@@ -429,7 +430,8 @@ function OweModal({
           </form>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -651,17 +653,58 @@ export default function OwesView({ api, currency, dataCache, revision, InlineMic
       <section className="recent-section reveal" style={{ '--stagger': '100ms' }}>
         <div className="panel-head"><div><span>People</span><small>{people.length} contact{people.length === 1 ? '' : 's'}</small></div></div>
         <div className="transaction-group">
-          {people.length ? people.map((person) => (
-            <button type="button" className="person-row" key={person._id} onClick={() => setSelectedPersonId(person._id)}>
-              <span className="person-avatar">{person.name.charAt(0).toUpperCase()}</span>
-              <span className="transaction-main">
-                <strong>{person.name}</strong>
-                <span>{person.openCount} open · {person.totalCount} total</span>
-              </span>
-              <strong className={`person-net ${netClass(person.netPaise)}`}>{netLabel(person.netPaise, currency)}</strong>
-              <ChevronRight size={17} className="person-chevron" aria-hidden="true" />
-            </button>
-          )) : (
+          {people.length ? people.map((person) => {
+            let holdTimer = null
+            let startPos = null
+            let didLongPress = false
+            const cancel = () => {
+              if (holdTimer) {
+                window.clearTimeout(holdTimer)
+                holdTimer = null
+              }
+            }
+            return (
+              <button
+                type="button"
+                className="person-row"
+                key={person._id}
+                onPointerDown={(event) => {
+                  if (event.button !== 0 || person.openCount <= 0) return
+                  didLongPress = false
+                  startPos = { x: event.clientX, y: event.clientY }
+                  holdTimer = window.setTimeout(() => {
+                    holdTimer = null
+                    didLongPress = true
+                    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                      try { navigator.vibrate(14) } catch {}
+                    }
+                    void settlePerson(person)
+                  }, 480)
+                }}
+                onPointerMove={(event) => {
+                  if (!holdTimer || !startPos) return
+                  if (Math.hypot(event.clientX - startPos.x, event.clientY - startPos.y) > 8) cancel()
+                }}
+                onPointerUp={cancel}
+                onPointerCancel={cancel}
+                onClick={() => {
+                  if (didLongPress) {
+                    didLongPress = false
+                    return
+                  }
+                  setSelectedPersonId(person._id)
+                }}
+              >
+                <span className="person-avatar">{person.name.charAt(0).toUpperCase()}</span>
+                <span className="transaction-main">
+                  <strong>{person.name}</strong>
+                  <span>{person.openCount > 0 ? `${person.openCount} open · hold to settle` : 'All settled'}</span>
+                </span>
+                <strong className={`person-net ${netClass(person.netPaise)}`}>{netLabel(person.netPaise, currency)}</strong>
+                <ChevronRight size={17} className="person-chevron" aria-hidden="true" />
+              </button>
+            )
+          }) : (
             <div className="empty-state">
               <Users size={28} />
               <span>Track money owed between friends.</span>

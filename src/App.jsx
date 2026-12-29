@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   BarChart3, Calendar, Check, ChevronLeft, ChevronRight, Download, ImagePlus, LayoutDashboard,
-  Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, Users, WalletCards,
+  Menu, Mic, Moon, Plus, ReceiptText, Search, Settings as SettingsIcon, Sun, Trash2, Users, WalletCards,
   X, Pencil, Sparkles, LogOut,
 } from 'lucide-react'
 import {
@@ -20,14 +20,14 @@ import OwesView from './OwesView.jsx'
 const categories = ['Food & Dining', 'Transport', 'Shopping', 'Bills', 'Health', 'Entertainment', 'Education', 'Salary', 'Other']
 const colors = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--brand-strong)', 'var(--muted)']
 const navItems = [
-  { id: 'dashboard', label: 'Overview', mobileLabel: 'Home', icon: LayoutDashboard },
-  { id: 'transactions', label: 'Transactions', mobileLabel: 'Entries', icon: ReceiptText },
-  { id: 'owes', label: 'Owes', mobileLabel: 'Owes', icon: Users, desktopOnly: true },
-  { id: 'analytics', label: 'Analytics', mobileLabel: 'Insights', icon: BarChart3 },
-  { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: SettingsIcon },
+  { id: 'dashboard', label: 'Overview', mobileLabel: 'Overview', icon: LayoutDashboard },
+  { id: 'transactions', label: 'Transactions', mobileLabel: 'Transactions', icon: ReceiptText },
+  { id: 'owes', label: 'Owes', mobileLabel: 'Owes', icon: Users },
+  { id: 'analytics', label: 'Analytics', mobileLabel: 'Analytics', icon: BarChart3 },
+  { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: SettingsIcon, desktopOnly: true },
 ]
 const mobileNavItems = navItems.filter((item) => !item.desktopOnly)
-const mobileSlotMap = { dashboard: 0, transactions: 1, owes: 1, analytics: 3, settings: 4 }
+const mobileSlotMap = { dashboard: 0, transactions: 1, owes: 3, analytics: 4 }
 
 function usePrefersReducedMotion() {
   const [reduced, setReduced] = useState(() =>
@@ -486,7 +486,8 @@ function TransactionRow({
         </div>
         <div className="transaction-main">
           <strong>{item.title}</strong>
-          <span>{item.category} · <span className={isTodayDate(item.transactionDate) ? 'date-today' : undefined}>{formatHumanDate(item.transactionDate)}</span></span>
+          <span>{item.category}</span>
+          <span className={`transaction-date${isTodayDate(item.transactionDate) ? ' date-today' : ''}`}>{formatHumanDate(item.transactionDate)}</span>
         </div>
         <div className={`transaction-amount ${item.type}`}>
           {item.type === 'income' ? '+' : '-'}{formatMoney(item.amountPaise, currency)}
@@ -496,37 +497,46 @@ function TransactionRow({
   )
 }
 
-function Dashboard({ currency, userName, onEdit, onDelete, onBulkDelete, onAdd, revision, dataCache, reducedMotion }) {
-  const cacheKey = 'dashboard'
+function shiftMonthKey(monthKey, delta) {
+  const [y, m] = monthKey.split('-').map(Number)
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1))
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+}
+function formatMonthKey(monthKey) {
+  const [y, m] = monthKey.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+function currentMonthKey() {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).formatToParts(new Date())
+  const year = parts.find((p) => p.type === 'year')?.value
+  const month = parts.find((p) => p.type === 'month')?.value
+  return `${year}-${month}`
+}
+
+function Dashboard({ currency, userName, onOpenSettings, revision, dataCache, reducedMotion }) {
+  const thisMonth = useMemo(currentMonthKey, [])
+  const [categoryMonth, setCategoryMonth] = useState(thisMonth)
+  const cacheKey = `dashboard:${categoryMonth}`
   const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
   const data = cachedEntry?.data || null
   const [error, setError] = useState('')
-  const [newIds, setNewIds] = useState(() => new Set())
   const [activeCategoryIndex, setActiveCategoryIndex] = useState(null)
-  const { selectedIds, selectionMode, toggle, selectOnly, selectAll, clear } = useMultiSelect()
-  const knownIdsRef = useRef(data?.recent ? new Set(data.recent.map((row) => row._id)) : null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   useEffect(() => {
     let active = true
     if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
     dataCache.fetchOnce(
       cacheKey,
-      () => api('/api/dashboard').then((response) => response.json()),
+      () => api(`/api/dashboard?categoryMonth=${categoryMonth}`).then((response) => response.json()),
       { revision: revisionNumber },
-    ).then((nextData) => {
+    ).then(() => {
       if (!active) return
-      const nextIds = (nextData.recent || []).map((row) => row._id)
-      if (knownIdsRef.current) {
-        const added = nextIds.filter((id) => !knownIdsRef.current.has(id))
-        if (added.length) setNewIds(new Set(added))
-      }
-      knownIdsRef.current = new Set(nextIds)
       setError('')
     }).catch((err) => {
       if (active && err.name !== 'AbortError') setError(err.message)
     })
     return () => { active = false }
-  }, [dataCache, revisionNumber])
+  }, [cacheKey, categoryMonth, dataCache, revisionNumber])
   if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
   if (!data) return <PageSkeleton />
   const categorySpend = data.categoryRows.reduce((total, row) => total + row.amountPaise, 0)
@@ -539,6 +549,9 @@ function Dashboard({ currency, userName, onEdit, onDelete, onBulkDelete, onAdd, 
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}>
         <div><p>{userName ? `Hi, ${userName}` : 'Your money, at a glance'}</p><h1>Overview</h1></div>
+        <button type="button" className="mobile-settings-btn" onClick={onOpenSettings} aria-label="Open Settings">
+          <Menu size={20} />
+        </button>
       </header>
       {error && <div className="error-banner" role="alert">Could not refresh the latest totals. Showing the last saved view.</div>}
       <section className="balance-hero glass-surface reveal" style={{ '--stagger': '50ms' }} aria-label="Spending summary">
@@ -568,7 +581,18 @@ function Dashboard({ currency, userName, onEdit, onDelete, onBulkDelete, onAdd, 
           ) : <EmptyState text="Log an expense to start your spending trend." />}
         </section>
         <section className="category-section editorial-card reveal" style={{ '--stagger': '160ms' }}>
-          <div className="panel-head"><div><span>By category</span><small>This month</small></div></div>
+          <div className="panel-head">
+            <div><span>By category</span><small>{categoryMonth === thisMonth ? 'This month' : formatMonthKey(categoryMonth)}</small></div>
+            <div className="category-month-nav" role="group" aria-label="Select month for category breakdown">
+              <button type="button" onClick={() => { setActiveCategoryIndex(null); setCategoryMonth((m) => shiftMonthKey(m, -1)) }} aria-label="Previous month">
+                <ChevronLeft size={14} />
+              </button>
+              <span>{formatMonthKey(categoryMonth)}</span>
+              <button type="button" disabled={categoryMonth >= thisMonth} onClick={() => { setActiveCategoryIndex(null); setCategoryMonth((m) => shiftMonthKey(m, 1)) }} aria-label="Next month">
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
           {data.categoryRows.length ? (
             <>
               <div className="category-chart" onMouseLeave={() => setActiveCategoryIndex(null)}><ResponsiveContainer width="100%" height="100%">
@@ -626,58 +650,51 @@ function Dashboard({ currency, userName, onEdit, onDelete, onBulkDelete, onAdd, 
           ) : <EmptyState text="No expenses this month" />}
         </section>
       </div>
-      <section className="recent-section reveal" style={{ '--stagger': '210ms' }}>
-        <div className="panel-head"><div><span>Recent transactions</span><small>Latest activity</small></div></div>
-        <SelectionBar
-          count={selectedIds.size}
-          totalCount={data.recent.length}
-          onSelectAll={() => selectAll(data.recent.map((row) => row._id))}
-          onClear={clear}
-          onDeleteSelected={async () => {
-            const ok = await onBulkDelete([...selectedIds])
-            if (ok) clear()
-          }}
-        />
-        <div className="transaction-group">
-          {data.recent.length ? data.recent.map((item, index) => (
-            <TransactionRow
-              key={item._id}
-              item={item}
-              currency={currency}
-              onEdit={onEdit}
-              onDelete={onDelete}
-              isNew={newIds.has(item._id)}
-              index={index}
-              selected={selectedIds.has(item._id)}
-              selectionMode={selectionMode}
-              onToggleSelect={toggle}
-              onStartSelect={selectOnly}
-            />
-          )) : <EmptyState text="Your first entry will show up here." onAction={onAdd} />}
-        </div>
-      </section>
     </div>
   )
 }
 
-function Transactions({ currency, onEdit, onDelete, onBulkDelete, onOpenOwes, revision, dataCache }) {
-  const [pageState, setPageState] = useState(() => ({ page: 1, revision: revision.getSnapshot() }))
+function Transactions({ currency, onEdit, onDelete, onBulkDelete, revision, dataCache }) {
   const [filters, setFilters] = useState({ search: '', type: '', category: '', from: '', to: '' })
+  const [selectedMonth, setSelectedMonth] = useState('')
   const { selectedIds, selectionMode, toggle, selectOnly, selectAll, clear } = useMultiSelect()
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
-  const page = pageState.revision === revisionNumber ? pageState.page : 1
-  const queryString = useMemo(() => new URLSearchParams({ page, limit: '20', ...filters }).toString(), [page, filters])
+  const [limit, setLimit] = useState(20)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const sentinelRef = useRef(null)
+  const thisMonth = useMemo(currentMonthKey, [])
+  const monthOptions = useMemo(() => {
+    const opts = [{ value: '', label: 'All months' }]
+    for (let i = 0; i < 6; i += 1) {
+      const key = shiftMonthKey(thisMonth, -i)
+      opts.push({ value: key, label: i === 0 ? 'This month' : formatMonthKey(key) })
+    }
+    return opts
+  }, [thisMonth])
+  const effectiveFilters = useMemo(() => {
+    if (!selectedMonth) return filters
+    const [y, m] = selectedMonth.split('-').map(Number)
+    const from = `${y}-${String(m).padStart(2, '0')}-01`
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+    const to = `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`
+    return { ...filters, from, to }
+  }, [filters, selectedMonth])
+  const queryString = useMemo(() => new URLSearchParams({ page: '1', limit: String(limit), ...effectiveFilters }).toString(), [limit, effectiveFilters])
   const cacheKey = `transactions:${queryString}`
   const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
   const items = cachedEntry?.data?.items || []
   const total = cachedEntry?.data?.total || 0
+  const hasMore = items.length < total
   const loading = !cachedEntry?.data
   const [error, setError] = useState('')
   const [newIds, setNewIds] = useState(() => new Set())
   const knownIdsRef = useRef(cachedEntry?.data?.items ? new Set(cachedEntry.data.items.map((row) => row._id)) : null)
   useEffect(() => {
     let active = true
-    if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
+    if (dataCache.isFresh(cacheKey, revisionNumber)) {
+      setLoadingMore(false)
+      return undefined
+    }
     dataCache.fetchOnce(
       cacheKey,
       () => api(`/api/transactions?${queryString}`).then((response) => response.json()),
@@ -693,31 +710,54 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, onOpenOwes, re
       setError('')
     }).catch((err) => {
       if (active && err.name !== 'AbortError') setError(err.message)
+    }).finally(() => {
+      if (active) setLoadingMore(false)
     })
     return () => { active = false }
   }, [cacheKey, dataCache, queryString, revisionNumber])
-  const pages = Math.max(1, Math.ceil(total / 20))
+  useEffect(() => {
+    if (!hasMore || loading || loadingMore) return undefined
+    const node = sentinelRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined
+    const observer = new IntersectionObserver((entries) => {
+      if (entries[0]?.isIntersecting) {
+        setLoadingMore(true)
+        setLimit((current) => current + 20)
+      }
+    }, { rootMargin: '120px' })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [hasMore, loading, loadingMore])
   function updateFilter(key, value) {
     knownIdsRef.current = null
     setNewIds(new Set())
-    setPageState({ page: 1, revision: revisionNumber })
+    setLimit(20)
     setFilters((current) => ({ ...current, [key]: value }))
   }
   return (
     <div className="page-stack">
       <header className="page-header reveal" style={{ '--stagger': '0ms' }}>
         <div><p>Money log</p><h1>Transactions</h1></div>
-        <div className="mobile-ledger-switch" role="tablist" aria-label="Switch between transactions and owes">
-          <button type="button" className="active" role="tab" aria-selected="true">Entries</button>
-          <button type="button" role="tab" aria-selected="false" onClick={onOpenOwes}>Owes</button>
-        </div>
       </header>
       <section className="filter-bar reveal" style={{ '--stagger': '45ms' }}>
         <label className="search-box"><Search size={17} /><input value={filters.search} onChange={(event) => updateFilter('search', event.target.value)} placeholder="Search transactions" /></label>
-        <select value={filters.type} onChange={(event) => updateFilter('type', event.target.value)}><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
-        <select value={filters.category} onChange={(event) => updateFilter('category', event.target.value)}><option value="">All categories</option>{categories.map((category) => <option key={category}>{category}</option>)}</select>
-        <DatePillInput value={filters.from} onChange={(value) => updateFilter('from', value)} placeholder="From date" ariaLabel="From date" />
-        <DatePillInput value={filters.to} onChange={(value) => updateFilter('to', value)} placeholder="To date" ariaLabel="To date" />
+        <select
+          className="mobile-month-filter"
+          aria-label="Filter by month"
+          value={selectedMonth}
+          onChange={(event) => {
+            knownIdsRef.current = null
+            setNewIds(new Set())
+            setLimit(20)
+            setSelectedMonth(event.target.value)
+          }}
+        >
+          {monthOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+        </select>
+        <select className="desktop-only-filter" value={filters.type} onChange={(event) => updateFilter('type', event.target.value)}><option value="">All types</option><option value="expense">Expenses</option><option value="income">Income</option></select>
+        <select className="desktop-only-filter" value={filters.category} onChange={(event) => updateFilter('category', event.target.value)}><option value="">All categories</option>{categories.map((category) => <option key={category}>{category}</option>)}</select>
+        <div className="desktop-only-filter"><DatePillInput value={filters.from} onChange={(value) => updateFilter('from', value)} placeholder="From date" ariaLabel="From date" /></div>
+        <div className="desktop-only-filter"><DatePillInput value={filters.to} onChange={(value) => updateFilter('to', value)} placeholder="To date" ariaLabel="To date" /></div>
       </section>
       {error && <div className="error-banner" role="alert">{error}</div>}
       <SelectionBar
@@ -746,11 +786,11 @@ function Transactions({ currency, onEdit, onDelete, onBulkDelete, onOpenOwes, re
             onStartSelect={selectOnly}
           />
         )) : <EmptyState text="No transactions match these filters" />}
-        {total > 0 && <div className="pagination">
-          <span>{(page - 1) * 20 + 1}-{Math.min(page * 20, total)} of {total}</span>
-          <button className="icon-button" disabled={page === 1} onClick={() => { knownIdsRef.current = null; setPageState({ page: page - 1, revision: revisionNumber }) }}><ChevronLeft size={18} /></button>
-          <button className="icon-button" disabled={page >= pages} onClick={() => { knownIdsRef.current = null; setPageState({ page: page + 1, revision: revisionNumber }) }}><ChevronRight size={18} /></button>
-        </div>}
+        {hasMore && (
+          <div ref={sentinelRef} className="infinite-scroll-sentinel" role="status" aria-live="polite">
+            {loadingMore ? 'Loading more transactions…' : `Showing ${items.length} of ${total}`}
+          </div>
+        )}
       </section>
     </div>
   )
@@ -917,7 +957,7 @@ function readFileAsDataUrl(file) {
   })
 }
 
-function AddModal({ item, onClose, onSaved }) {
+function AddModal({ item, autoStartVoice = false, onClose, onSaved }) {
   const [mode, setMode] = useState(item ? 'manual' : 'voice')
   const [reviewSource, setReviewSource] = useState('voice')
   const [closing, setClosing] = useState(false)
@@ -1251,35 +1291,28 @@ function AddModal({ item, onClose, onSaved }) {
               <>
                 <button
                   type="button"
-                  className={`modal-subtle-action${mode === 'scan' ? ' active' : ''}`}
-                  onClick={() => { setError(''); setMode(mode === 'scan' ? 'voice' : 'scan') }}
-                  title="Scan payment screenshot"
-                  aria-label="Scan payment screenshot"
+                  className={`modal-subtle-action${mode === 'manual' ? ' active' : ''}`}
+                  onClick={() => { setError(''); setMode(mode === 'manual' ? 'voice' : 'manual') }}
+                  title="Manual entry"
+                  aria-label="Manual entry"
                 >
-                  <ImagePlus size={16} />
-                  <span>Scan</span>
+                  <ReceiptText size={16} />
+                  <span>Manual</span>
                 </button>
                 <button
                   type="button"
                   className={`modal-subtle-action${mode === 'text' ? ' active' : ''}`}
                   onClick={() => { setError(''); setMode(mode === 'text' ? 'voice' : 'text') }}
-                  title="Paste text for AI extraction"
-                  aria-label="Paste text"
+                  title="Text Extractor"
+                  aria-label="Text Extractor"
                 >
                   <Sparkles size={15} />
-                  <span>Paste</span>
+                  <span>Text</span>
                 </button>
               </>
             )}
-            <button className="icon-button" onClick={requestClose} disabled={batchSaving || scanning} aria-label="Close modal"><X size={19} /></button>
           </div>
         </header>
-        {!item && (mode === 'voice' || mode === 'manual') && (
-          <div className="entry-options two-col">
-            <button className={mode === 'voice' ? 'active' : ''} onClick={() => { setError(''); setMode('voice') }}><Mic size={18} /><span>Voice</span></button>
-            <button className={mode === 'manual' ? 'active' : ''} onClick={() => { setError(''); setMode('manual') }}><ReceiptText size={18} /><span>Manual</span></button>
-          </div>
-        )}
         {error && <div className="error-text" role="alert" aria-live="polite">{error}</div>}
         {mode === 'scan' && (
           <div className="scan-entry">
@@ -1314,7 +1347,6 @@ function AddModal({ item, onClose, onSaved }) {
             <button type="button" className="primary-button" onClick={runScreenshotScan} disabled={!scanFiles.length || scanning} aria-busy={scanning}>
               <Sparkles size={16} />{scanning ? 'Scanning screenshots…' : `Scan ${scanFiles.length || ''} screenshot${scanFiles.length === 1 ? '' : 's'}`}
             </button>
-            <button type="button" className="text-link-button" onClick={() => setMode('voice')} disabled={scanning}>Back to Voice</button>
           </div>
         )}
         {mode === 'voice' && (
@@ -1383,7 +1415,6 @@ function AddModal({ item, onClose, onSaved }) {
           <div className="ai-entry">
             <textarea value={text} onChange={(event) => { setText(event.target.value); setError('') }} placeholder="Paid 500 rupees to Rahul for movie tickets yesterday" />
             <button className="primary-button" onClick={() => extractText(text, { forceReview: true, reviewSource: 'text' })} disabled={loading} aria-busy={loading}><Sparkles size={16} />{loading ? 'Extracting transaction…' : 'Extract transaction'}</button>
-            <button type="button" className="text-link-button" onClick={() => setMode('voice')} disabled={loading}>Back to Voice</button>
           </div>
         )}
         {mode === 'review' && (
@@ -1479,6 +1510,16 @@ function AddModal({ item, onClose, onSaved }) {
             <button className="primary-button" disabled={loading}>{loading ? 'Saving…' : item ? 'Save changes' : 'Save transaction'}</button>
           </form>
         )}
+        {!item && (mode === 'voice' || mode === 'scan' || mode === 'manual' || mode === 'text') && (
+          <div className="add-sheet-bottom-tabs" role="tablist" aria-label="Primary entry modes">
+            <button type="button" role="tab" aria-selected={mode === 'voice'} className={mode === 'voice' ? 'active' : ''} onClick={() => { setError(''); setMode('voice') }}>
+              <Mic size={18} /><span>Voice</span>
+            </button>
+            <button type="button" role="tab" aria-selected={mode === 'scan'} className={mode === 'scan' ? 'active' : ''} onClick={() => { setError(''); setMode('scan') }}>
+              <ImagePlus size={18} /><span>Screenshot</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -1551,8 +1592,16 @@ function TopNavPill({ view, onNavigate, onAdd }) {
   )
 }
 
-function MobileDock({ view, onNavigate, onAdd }) {
+function MobileDock({ view, onNavigate, onAdd, onHoldAdd }) {
   const slot = mobileSlotMap[view] ?? 0
+  const holdRef = useRef(null)
+  const didHoldRef = useRef(false)
+  const clearHold = () => {
+    if (holdRef.current) {
+      window.clearTimeout(holdRef.current)
+      holdRef.current = null
+    }
+  }
   return (
     <div className="mobile-dock-wrap">
       <nav className="mobile-nav glass-surface" aria-label="Mobile navigation">
@@ -1565,7 +1614,7 @@ function MobileDock({ view, onNavigate, onAdd }) {
           <button
             key={id}
             type="button"
-            className={view === id || (id === 'transactions' && view === 'owes') ? 'active' : ''}
+            className={view === id ? 'active' : ''}
             aria-current={view === id ? 'page' : undefined}
             onClick={() => onNavigate(id)}
           >
@@ -1573,7 +1622,33 @@ function MobileDock({ view, onNavigate, onAdd }) {
             <span>{mobileLabel}</span>
           </button>
         ))}
-        <button type="button" className="dock-add" onClick={onAdd} aria-label="Add transaction">
+        <button
+          type="button"
+          className="dock-add"
+          aria-label="Add transaction (hold for voice)"
+          onPointerDown={(event) => {
+            if (event.button !== 0) return
+            didHoldRef.current = false
+            holdRef.current = window.setTimeout(() => {
+              holdRef.current = null
+              didHoldRef.current = true
+              if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                try { navigator.vibrate(14) } catch {}
+              }
+              onHoldAdd?.()
+            }, 350)
+          }}
+          onPointerUp={clearHold}
+          onPointerCancel={clearHold}
+          onContextMenu={(event) => event.preventDefault()}
+          onClick={() => {
+            if (didHoldRef.current) {
+              didHoldRef.current = false
+              return
+            }
+            onAdd()
+          }}
+        >
           <Plus size={24} strokeWidth={2.5} />
         </button>
         {mobileNavItems.slice(2).map(({ id, mobileLabel, icon: Icon }) => (
@@ -1710,15 +1785,15 @@ export default function App() {
       <TopNavPill view={view} onNavigate={setView} onAdd={() => setModal({})} />
       <main className="main-content">
         <div key={view} className="page-transition">
-          {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} onBulkDelete={confirmBulkDelete} />}
-          {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onOpenOwes={() => setView('owes')} onEdit={(item) => setModal(item)} onDelete={confirmDelete} onBulkDelete={confirmBulkDelete} />}
+          {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} onOpenSettings={() => setView('settings')} />}
+          {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onEdit={(item) => setModal(item)} onDelete={confirmDelete} onBulkDelete={confirmBulkDelete} />}
           {view === 'owes' && <OwesView api={api} currency={currency} dataCache={dataCache} revision={revision} InlineMicButton={InlineMicButton} DatePillInput={DatePillInput} onNotify={setToast} />}
           {view === 'analytics' && <Analytics currency={currency} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} />}
           {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} accent={accent} setAccent={setAccent} onLogout={logout} />}
         </div>
       </main>
-      <MobileDock view={view} onNavigate={setView} onAdd={() => setModal({})} />
-      {modal && <AddModal item={modal._id ? modal : null} onClose={() => setModal(null)} onSaved={saved} />}
+      <MobileDock view={view} onNavigate={setView} onAdd={() => setModal({})} onHoldAdd={() => setModal({ autoStartVoice: true })} />
+      {modal && <AddModal item={modal._id ? modal : null} autoStartVoice={Boolean(modal.autoStartVoice)} onClose={() => setModal(null)} onSaved={saved} />}
       {toast && <div className={`toast glass-surface ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}>{toast.message}</div>}
     </div>
   )

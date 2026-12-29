@@ -344,7 +344,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .category-dot.income { color: var(--income); background: var(--income-soft); }
 .transaction-main { display: grid; min-width: 0; }
 .transaction-main strong { overflow: hidden; font-size: 13px; font-weight: 680; text-overflow: ellipsis; white-space: nowrap; }
-.transaction-main span { overflow: hidden; margin-top: 4px; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.transaction-main span { overflow: hidden; margin-top: 3px; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.transaction-main .transaction-date { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
 .transaction-amount { margin-right: 4px; font-size: 13px; font-weight: 720; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .transaction-amount.expense { color: var(--expense); }
 .transaction-amount.income { color: var(--income); }
@@ -2657,4 +2658,125 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
     gap: 10px;
     padding: 11px 12px;
   }
+}
+
+/* ============================================================================
+   Navigation Parity, Category Month Stepper, Infinite Scroll & Add Sheet Tabs
+   ============================================================================ */
+
+.mobile-settings-btn {
+  display: none;
+}
+@media (max-width: 767px) {
+  .mobile-settings-btn {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    flex: 0 0 auto;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--panel) 84%, transparent);
+    color: var(--text);
+  }
+  .mobile-settings-btn:active {
+    transform: scale(.94);
+  }
+}
+
+.category-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+}
+.category-month-nav button {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+}
+.category-month-nav button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--panel);
+}
+.category-month-nav button:disabled {
+  opacity: .35;
+  cursor: default;
+}
+.category-month-nav span {
+  min-width: 68px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 660;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.filter-bar .mobile-month-filter {
+  display: none;
+}
+@media (max-width: 767px) {
+  .filter-bar {
+    grid-template-columns: minmax(0, 1fr) 132px;
+    gap: 8px;
+  }
+  .filter-bar .search-box {
+    grid-column: auto;
+  }
+  .filter-bar .mobile-month-filter {
+    display: block;
+  }
+  .filter-bar .desktop-only-filter {
+    display: none;
+  }
+}
+
+.infinite-scroll-sentinel {
+  display: grid;
+  min-height: 44px;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 560;
+  border-top: 1px solid var(--border);
+}
+
+.add-sheet-bottom-tabs {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 10px 18px 4px;
+  border-top: 1px solid var(--border);
+}
+.add-sheet-bottom-tabs button {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 660;
+  transition: color 150ms ease, background 150ms ease, border-color 150ms ease, transform 140ms ease;
+}
+.add-sheet-bottom-tabs button.active {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: var(--brand-soft);
+  color: var(--brand-strong);
+}
+.add-sheet-bottom-tabs button:active {
+  transform: scale(.96);
 }
