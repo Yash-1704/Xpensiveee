@@ -5,7 +5,7 @@ import {
   X, Pencil, Sparkles, LogOut, UserRound,
 } from 'lucide-react'
 import {
-  BarChart, Bar, CartesianGrid, LineChart, Line, PieChart, Pie, Cell,
+  Area, AreaChart, BarChart, Bar, CartesianGrid, PieChart, Pie, Cell,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
 import {
@@ -898,10 +898,13 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
   const cacheKey = 'analytics:all'
   const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
   const data = cachedEntry?.data || null
+  const allPeriodCacheKey = 'analytics:period:all'
+  const allPeriodEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(allPeriodCacheKey))
   const [error, setError] = useState('')
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const [categoryMonth, setCategoryMonth] = useState('all')
   const [necessityPeriod, setNecessityPeriod] = useState('month')
+  const [dailyRange, setDailyRange] = useState('30D')
   useEffect(() => {
     let active = true
     if (dataCache.isFresh(cacheKey, revisionNumber)) return undefined
@@ -917,9 +920,25 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
     })
     return () => { active = false }
   }, [dataCache, revisionNumber])
+  useEffect(() => {
+    if (dailyRange !== 'All' || dataCache.isFresh(allPeriodCacheKey, revisionNumber)) return undefined
+    let active = true
+    dataCache.fetchOnce(
+      allPeriodCacheKey,
+      () => api('/api/analytics?categoryPeriod=all&period=all').then((response) => response.json()),
+      { revision: revisionNumber },
+    ).catch((err) => { if (active && err.name !== 'AbortError') setError(err.message) })
+    return () => { active = false }
+  }, [allPeriodCacheKey, dailyRange, dataCache, revisionNumber])
   if (error && !data) return <div className="page-stack"><div className="error-banner" role="alert">{error}</div></div>
   if (!data) return <PageSkeleton variant="analytics" />
-  const daily = data.daily.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
+  const allPeriodDaily = allPeriodEntry?.data?.daily
+  const dailySource = dailyRange === 'All' && allPeriodDaily ? allPeriodDaily : data.daily
+  const rangeStart = new Date(`${todayIso()}T00:00:00.000Z`)
+  if (dailyRange !== 'All') rangeStart.setUTCDate(rangeStart.getUTCDate() - (dailyRange === '30D' ? 29 : 89))
+  const daily = dailySource
+    .filter((row) => dailyRange === 'All' || row.date >= rangeStart.toISOString().slice(0, 10))
+    .map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
   const monthly = data.monthly.map((row) => ({ ...row, expense: row.expense / 100, income: row.income / 100 }))
   const categoryRows = categoryMonth === 'all' ? data.category : Object.entries(data.categoryByMonth?.[categoryMonth] || {}).map(([category, amountPaise]) => ({ category, amountPaise })).sort((a, b) => b.amountPaise - a.amountPaise)
   const thisMonth = currentMonthKey()
@@ -959,16 +978,17 @@ function Analytics({ currency, revision, dataCache, reducedMotion }) {
             <div className="necessity-breakdown-legend">{necessityStats.map((row) => <div key={row.necessity}><span><i className={`necessity-dot necessity-${row.necessity}`} />{row.necessity} · {necessityTotal ? Math.round(row.amountPaise / necessityTotal * 100) : 0}%</span><strong>{formatMoney(row.amountPaise, currency)}</strong></div>)}</div>
           </div>
         </section>
-        <section className="analytics-panel editorial-card reveal" style={{ '--stagger': '105ms' }}>
-          <div className="panel-head"><div><span>Daily expenditure</span><small>Recent activity</small></div></div>
+        <section className="analytics-panel daily-spend-panel editorial-card reveal" style={{ '--stagger': '105ms' }}>
+          <div className="panel-head"><div><span>Daily expenditure</span><small>{dailyRange === 'All' ? 'All recorded activity' : `Last ${dailyRange === '30D' ? '30' : '90'} days`}</small></div><div className="chart-range-switch" role="group" aria-label="Daily expenditure date range">{['30D', '90D', 'All'].map((range) => <button type="button" key={range} className={dailyRange === range ? 'active' : ''} aria-pressed={dailyRange === range} onClick={() => setDailyRange(range)}>{range}</button>)}</div></div>
           {daily.length ? <div className="analytics-chart"><ResponsiveContainer width="100%" height="100%">
-            <LineChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -25 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" />
+            <AreaChart data={daily} margin={{ top: 8, right: 8, bottom: 0, left: -25 }}>
+              <defs><linearGradient id="analytics-expense-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#fb7185" stopOpacity={0.22} /><stop offset="100%" stopColor="#fb7185" stopOpacity={0} /></linearGradient></defs>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border)" strokeOpacity={0.48} />
               <XAxis dataKey="date" ticks={dailyTicks} padding={{ left: 8, right: 8 }} tickFormatter={shortDate} tick={{ fill: 'var(--muted)', fontSize: 11 }} axisLine={false} tickLine={false} />
               <YAxis tick={{ fill: 'var(--muted)', fontSize: 11, fontVariantNumeric: 'tabular-nums' }} axisLine={false} tickLine={false} />
               <Tooltip wrapperClassName="chart-tooltip" cursor={false} allowEscapeViewBox={{ x: false, y: true }} labelFormatter={(value) => fullDate(String(value))} formatter={(value) => formatMoney(value * 100, currency)} contentStyle={{ background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 16, color: 'var(--text)' }} />
-              <Line type="monotone" dataKey="expense" stroke="var(--expense)" strokeWidth={2.5} dot={false} activeDot={{ r: 4, strokeWidth: 0 }} isAnimationActive={!reducedMotion} animationDuration={580} animationEasing="ease-out" />
-            </LineChart>
+              <Area type="monotone" dataKey="expense" stroke="var(--expense)" strokeWidth={1.75} fill="url(#analytics-expense-area)" dot={false} activeDot={{ r: 3, strokeWidth: 0 }} isAnimationActive={!reducedMotion} animationDuration={580} animationEasing="ease-out" />
+            </AreaChart>
           </ResponsiveContainer></div> : <EmptyState />}
         </section>
         <section className="analytics-category editorial-card reveal" style={{ '--stagger': '160ms' }}>

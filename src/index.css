@@ -3093,3 +3093,15 @@ html, body, #root { max-width: 100%; overflow-x: clip; }
 .bundle-header.necessity-essential::before { background: color-mix(in srgb, #34d399 48%, transparent); }
 .bundle-header.necessity-useful::before { background: color-mix(in srgb, #fbbf24 48%, transparent); }
 .bundle-header.necessity-avoidable::before { background: color-mix(in srgb, #fb7185 48%, transparent); }
+
+.analytics-grid { align-items: stretch; }
+.daily-spend-panel { display: flex; min-height: 0; flex-direction: column; }
+.daily-spend-panel .panel-head { flex: 0 0 auto; }
+.daily-spend-panel .analytics-chart { height: auto; min-height: 280px; flex: 1 1 auto; padding: 14px 0 5px; }
+.chart-range-switch { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel-2); }
+.chart-range-switch button { min-width: 32px; height: 25px; padding: 0 7px; border: 0; border-radius: 999px; color: var(--muted); background: transparent; font-size: 10px; font-weight: 650; }
+.chart-range-switch button.active { color: var(--text); background: color-mix(in srgb, var(--accent) 20%, var(--panel)); box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }
+@media (max-width: 560px) {
+  .daily-spend-panel .analytics-chart { min-height: 280px; }
+  .chart-range-switch button { min-width: 29px; padding: 0 6px; }
+}
