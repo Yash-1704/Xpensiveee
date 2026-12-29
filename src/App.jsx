@@ -246,13 +246,128 @@ function PageSkeleton({ variant = 'dashboard' }) {
   )
 }
 
-function TransactionRow({ item, currency, onEdit, onDelete, isNew = false, index = 0 }) {
+function useMultiSelect() {
+  const [selectedIds, setSelectedIds] = useState(() => new Set())
+  const selectionMode = selectedIds.size > 0
+  const toggle = useCallback((id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+  const selectOnly = useCallback((id) => {
+    setSelectedIds(new Set([id]))
+  }, [])
+  const selectAll = useCallback((ids) => {
+    setSelectedIds(new Set(ids))
+  }, [])
+  const clear = useCallback(() => {
+    setSelectedIds(new Set())
+  }, [])
+  useEffect(() => {
+    if (!selectionMode) return undefined
+    function onKeyDown(event) {
+      if (event.key === 'Escape') clear()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectionMode, clear])
+  return { selectedIds, selectionMode, toggle, selectOnly, selectAll, clear }
+}
+
+function SelectionBar({ count, totalCount, onSelectAll, onClear, onDeleteSelected }) {
+  if (count === 0) return null
+  const allSelected = totalCount > 0 && count >= totalCount
+  return (
+    <div className="selection-bar-wrap" role="region" aria-label="Bulk selection actions">
+      <div className="selection-bar glass-surface">
+        <span className="selection-bar-count">{count} selected</span>
+        <button type="button" className="selection-bar-btn" onClick={allSelected ? onClear : onSelectAll}>
+          {allSelected ? 'Clear' : 'Select all'}
+        </button>
+        <button type="button" className="selection-bar-btn danger" onClick={onDeleteSelected}>
+          <Trash2 size={14} /><span>Delete ({count})</span>
+        </button>
+        <button type="button" className="selection-bar-btn" onClick={onClear}>Done</button>
+      </div>
+    </div>
+  )
+}
+
+function TransactionRow({
+  item, currency, onEdit, onDelete, isNew = false, index = 0,
+  selected = false, selectionMode = false, onToggleSelect, onStartSelect,
+}) {
+  const holdTimerRef = useRef(null)
+  const startPosRef = useRef(null)
+  const longPressedRef = useRef(false)
+
+  function cancelHold() {
+    if (holdTimerRef.current) {
+      window.clearTimeout(holdTimerRef.current)
+      holdTimerRef.current = null
+    }
+    startPosRef.current = null
+  }
+
+  function handlePointerDown(event) {
+    if (event.button !== 0 || event.target.closest('button')) return
+    longPressedRef.current = false
+    startPosRef.current = { x: event.clientX, y: event.clientY }
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null
+      longPressedRef.current = true
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        try { navigator.vibrate(12) } catch {}
+      }
+      onStartSelect?.(item._id)
+    }, 450)
+  }
+
+  function handlePointerMove(event) {
+    if (!holdTimerRef.current || !startPosRef.current) return
+    const dist = Math.hypot(event.clientX - startPosRef.current.x, event.clientY - startPosRef.current.y)
+    if (dist > 8) cancelHold()
+  }
+
+  function handleRowClick(event) {
+    if (event.target.closest('button')) return
+    if (longPressedRef.current) {
+      longPressedRef.current = false
+      return
+    }
+    if (selectionMode || event.shiftKey || event.ctrlKey || event.metaKey) {
+      onToggleSelect?.(item._id)
+    }
+  }
+
   return (
     <div
-      className={`transaction-row${isNew ? ' is-new' : ''}`}
+      className={`transaction-row${isNew ? ' is-new' : ''}${selected ? ' is-selected' : ''}${selectionMode ? ' in-select-mode' : ''}`}
       style={{ '--row-delay': `${Math.min(index, 6) * 40}ms` }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={cancelHold}
+      onPointerCancel={cancelHold}
+      onClick={handleRowClick}
     >
-      <div className={`category-dot ${item.type === 'income' ? 'income' : ''}`}>{item.category?.charAt(0) || 'O'}</div>
+      <div className="row-select-wrap">
+        <div className={`category-dot ${item.type === 'income' ? 'income' : ''}`}>{item.category?.charAt(0) || 'O'}</div>
+        <button
+          type="button"
+          className="row-select-check"
+          aria-label={selected ? `Deselect ${item.title}` : `Select ${item.title}`}
+          aria-pressed={selected}
+          onClick={(event) => {
+            event.stopPropagation()
+            onToggleSelect?.(item._id)
+          }}
+        >
+          {selected && <Check size={14} strokeWidth={3} />}
+        </button>
+      </div>
       <div className="transaction-main">
         <strong>{item.title}</strong>
         <span>{item.category} · <span className={isTodayDate(item.transactionDate) ? 'date-today' : undefined}>{formatHumanDate(item.transactionDate)}</span></span>
@@ -266,13 +381,14 @@ function TransactionRow({ item, currency, onEdit, onDelete, isNew = false, index
   )
 }
 
-function Dashboard({ currency, userName, onEdit, onDelete, onAdd, revision, dataCache, reducedMotion }) {
+function Dashboard({ currency, userName, onEdit, onDelete, onBulkDelete, onAdd, revision, dataCache, reducedMotion }) {
   const cacheKey = 'dashboard'
   const cachedEntry = useSyncExternalStore(dataCache.subscribe, () => dataCache.get(cacheKey))
   const data = cachedEntry?.data || null
   const [error, setError] = useState('')
   const [newIds, setNewIds] = useState(() => new Set())
   const [activeCategoryIndex, setActiveCategoryIndex] = useState(null)
+  const { selectedIds, selectionMode, toggle, selectOnly, selectAll, clear } = useMultiSelect()
   const knownIdsRef = useRef(data?.recent ? new Set(data.recent.map((row) => row._id)) : null)
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   useEffect(() => {
@@ -310,15 +426,15 @@ function Dashboard({ currency, userName, onEdit, onDelete, onAdd, revision, data
         <div><p>{userName ? `Hi, ${userName}` : 'Your money, at a glance'}</p><h1>Overview</h1></div>
       </header>
       {error && <div className="error-banner" role="alert">Could not refresh the latest totals. Showing the last saved view.</div>}
-      <section className="balance-hero glass-surface reveal" style={{ '--stagger': '50ms' }} aria-label="Balance summary">
+      <section className="balance-hero glass-surface reveal" style={{ '--stagger': '50ms' }} aria-label="Spending summary">
         <div className="balance-hero-top">
-          <div><span className="balance-label">Available balance</span><strong className="balance-amount">{formatMoney(data.balance, currency)}</strong></div>
+          <div><span className="balance-label">Spent this month</span><strong className="balance-amount">{formatMoney(data.monthExpense, currency)}</strong></div>
           <div className="balance-mark"><WalletCards size={23} /></div>
         </div>
         <div className="balance-details">
-          <div><span>Income this month</span><strong className="positive">{formatMoney(data.monthIncome, currency)}</strong></div>
-          <div><span>Spent this month</span><strong className="negative">{formatMoney(data.monthExpense, currency)}</strong></div>
           <div><span>Spent today</span><strong>{formatMoney(data.todayExpense, currency)}</strong></div>
+          <div><span>Income this month</span><strong className="positive">{formatMoney(data.monthIncome, currency)}</strong></div>
+          <div><span>Available balance</span><strong>{formatMoney(data.balance, currency)}</strong></div>
         </div>
       </section>
       <div className="dashboard-grid">
@@ -407,17 +523,32 @@ function Dashboard({ currency, userName, onEdit, onDelete, onAdd, revision, data
               onDelete={onDelete}
               isNew={newIds.has(item._id)}
               index={index}
+              selected={selectedIds.has(item._id)}
+              selectionMode={selectionMode}
+              onToggleSelect={toggle}
+              onStartSelect={selectOnly}
             />
           )) : <EmptyState text="Your first entry will show up here." onAction={onAdd} />}
         </div>
       </section>
+      <SelectionBar
+        count={selectedIds.size}
+        totalCount={data.recent.length}
+        onSelectAll={() => selectAll(data.recent.map((row) => row._id))}
+        onClear={clear}
+        onDeleteSelected={async () => {
+          const ok = await onBulkDelete([...selectedIds])
+          if (ok) clear()
+        }}
+      />
     </div>
   )
 }
 
-function Transactions({ currency, onEdit, onDelete, onOpenOwes, revision, dataCache }) {
+function Transactions({ currency, onEdit, onDelete, onBulkDelete, onOpenOwes, revision, dataCache }) {
   const [pageState, setPageState] = useState(() => ({ page: 1, revision: revision.getSnapshot() }))
   const [filters, setFilters] = useState({ search: '', type: '', category: '', from: '', to: '' })
+  const { selectedIds, selectionMode, toggle, selectOnly, selectAll, clear } = useMultiSelect()
   const revisionNumber = useSyncExternalStore(revision.subscribe, revision.getSnapshot)
   const page = pageState.revision === revisionNumber ? pageState.page : 1
   const queryString = useMemo(() => new URLSearchParams({ page, limit: '20', ...filters }).toString(), [page, filters])
@@ -484,6 +615,10 @@ function Transactions({ currency, onEdit, onDelete, onOpenOwes, revision, dataCa
             onDelete={onDelete}
             isNew={newIds.has(item._id)}
             index={index}
+            selected={selectedIds.has(item._id)}
+            selectionMode={selectionMode}
+            onToggleSelect={toggle}
+            onStartSelect={selectOnly}
           />
         )) : <EmptyState text="No transactions match these filters" />}
         {total > 0 && <div className="pagination">
@@ -492,6 +627,16 @@ function Transactions({ currency, onEdit, onDelete, onOpenOwes, revision, dataCa
           <button className="icon-button" disabled={page >= pages} onClick={() => { knownIdsRef.current = null; setPageState({ page: page + 1, revision: revisionNumber }) }}><ChevronRight size={18} /></button>
         </div>}
       </section>
+      <SelectionBar
+        count={selectedIds.size}
+        totalCount={items.length}
+        onSelectAll={() => selectAll(items.map((row) => row._id))}
+        onClear={clear}
+        onDeleteSelected={async () => {
+          const ok = await onBulkDelete([...selectedIds])
+          if (ok) clear()
+        }}
+      />
     </div>
   )
 }
@@ -1394,6 +1539,28 @@ export default function App() {
     }
   }
 
+  async function confirmBulkDelete(ids) {
+    if (!ids.length) return false
+    if (!window.confirm(`Delete ${ids.length} transaction${ids.length === 1 ? '' : 's'}?`)) return false
+    const results = await Promise.allSettled(
+      ids.map((id) => api(`/api/transactions?id=${id}`, { method: 'DELETE' })),
+    )
+    const deletedCount = results.filter((result) => result.status === 'fulfilled').length
+    if (deletedCount > 0) {
+      dataCache.invalidateAll()
+      revision.invalidate()
+    }
+    if (deletedCount === ids.length) {
+      setToast({ message: `${deletedCount} transaction${deletedCount === 1 ? '' : 's'} deleted`, kind: 'success' })
+      return true
+    }
+    setToast({
+      message: deletedCount > 0 ? `Deleted ${deletedCount} of ${ids.length} transactions` : 'Could not delete selected transactions',
+      kind: 'error',
+    })
+    return deletedCount > 0
+  }
+
   function saved({ count = 0, updated = false, close = true } = {}) {
     if (close) setModal(null)
     if (count > 0 || updated) {
@@ -1428,8 +1595,8 @@ export default function App() {
       <TopNavPill view={view} onNavigate={setView} onAdd={() => setModal({})} />
       <main className="main-content">
         <div key={view} className="page-transition">
-          {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
-          {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onOpenOwes={() => setView('owes')} onEdit={(item) => setModal(item)} onDelete={confirmDelete} />}
+          {view === 'dashboard' && <Dashboard currency={currency} userName={userName} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} onAdd={() => setModal({})} onEdit={(item) => setModal(item)} onDelete={confirmDelete} onBulkDelete={confirmBulkDelete} />}
+          {view === 'transactions' && <Transactions currency={currency} revision={revision} dataCache={dataCache} onOpenOwes={() => setView('owes')} onEdit={(item) => setModal(item)} onDelete={confirmDelete} onBulkDelete={confirmBulkDelete} />}
           {view === 'owes' && <OwesView api={api} currency={currency} dataCache={dataCache} revision={revision} InlineMicButton={InlineMicButton} DatePillInput={DatePillInput} onNotify={setToast} />}
           {view === 'analytics' && <Analytics currency={currency} revision={revision} dataCache={dataCache} reducedMotion={reducedMotion} />}
           {view === 'settings' && <Settings currency={currency} setCurrency={setCurrency} theme={theme} setTheme={setTheme} accent={accent} setAccent={setAccent} onLogout={logout} />}
